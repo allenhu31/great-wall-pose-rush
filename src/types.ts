@@ -158,6 +158,8 @@ export interface GameStats {
   perfects: number;
   perfectStreak: number;
   starsCaught: number;
+  airdropActive: boolean;
+  airdropCaught: number;
   combo: number;
   maxCombo: number;
   hits: number;

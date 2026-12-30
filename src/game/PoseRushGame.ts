@@ -48,12 +48,12 @@ import { createCurvedBasicMaterial, createStylizedMaterial, worldUniforms } from
 import { WallBoard, WallKit } from './wallBuilder';
 
 const AIRDROP_SPOTS: Array<[number, number]> = [
-  [-1.55, 0.95],
-  [1.55, 0.95],
-  [-1.95, 0.05],
-  [1.95, 0.05],
-  [-0.95, 1.55],
-  [0.95, 1.55],
+  [-1.42, 0.82],
+  [1.42, 0.82],
+  [-1.62, 0.08],
+  [1.62, 0.08],
+  [-0.88, 1.32],
+  [0.88, 1.32],
 ];
 
 const CONFETTI_COLORS = [0xef4444, 0xfbbf24, 0x14b8a6, 0x38bdf8, 0xf472b6, 0xffffff];
@@ -177,6 +177,7 @@ export class PoseRushGame {
     taken: 0,
   }));
   private airdropMesh: THREE.InstancedMesh;
+  private starRingMesh: THREE.InstancedMesh;
   private starsCaughtInWave = 0;
   private starsDroppedInWave = 0;
 
@@ -349,6 +350,19 @@ export class PoseRushGame {
     this.airdropMesh.frustumCulled = false;
     this.airdropMesh.visible = false;
     this.scene.add(this.airdropMesh);
+
+    // Glowing golden target rings shown when stars enter reachable hand-catch range!
+    const starRingMat = createCurvedBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    this.starRingMesh = new THREE.InstancedMesh(new THREE.TorusGeometry(0.56, 0.048, 8, 22), starRingMat, 6);
+    this.starRingMesh.frustumCulled = false;
+    this.starRingMesh.visible = false;
+    this.starRingMesh.renderOrder = 3;
+    this.scene.add(this.starRingMesh);
 
     // Drum Parade Drummers (8 drummers flanking Great Wall battlements)
     this.drummers = new THREE.InstancedMesh(buildDrummerGeometry(), solidMat, 8);
@@ -550,6 +564,7 @@ export class PoseRushGame {
       t.catchable = false;
     }
     this.airdropMesh.visible = false;
+    this.starRingMesh.visible = false;
     this.kite.group.visible = false;
     this.drummers.visible = false;
     this.sunburst.visible = false;
@@ -1448,8 +1463,9 @@ export class PoseRushGame {
       }
     }
 
-    // Update 6 Parachute Stars & Hand-Catch Detection!
+    // Update 6 Parachute Stars, Target Rings & Hand-Catch Detection!
     let liveCount = 0;
+    let ringCount = 0;
     for (let i = 0; i < this.treats.length; i++) {
       const t = this.treats[i];
       if (!t.live) {
@@ -1457,6 +1473,7 @@ export class PoseRushGame {
         this.tmpObj.scale.setScalar(0.001);
         this.tmpObj.updateMatrix();
         this.airdropMesh.setMatrixAt(i, this.tmpObj.matrix);
+        this.starRingMesh.setMatrixAt(i, this.tmpObj.matrix);
         continue;
       }
 
@@ -1464,54 +1481,98 @@ export class PoseRushGame {
       if (rem > 1.25) t.from.copy(this.kite.group.position);
 
       let scale = 1;
+      let extraY = 0;
+      let spinBoost = 1.1;
+
       if (t.taken > 0) {
+        // CAUGHT animation: joyful upward rocket pop + burst expansion before disappearing!
         t.taken += dt;
-        if (t.taken > 0.18) {
+        if (t.taken > 0.34) {
           t.live = false;
           t.catchable = false;
           this.starsDroppedInWave++;
-          if (this.starsDroppedInWave >= 6 && this.starsCaughtInWave >= 6 && !isDemo) {
-            this.score += 80;
-            this.emitCallout('福星全接！+80', 'gold');
+          if (this.starsDroppedInWave >= 6 && !isDemo) {
+            if (this.starsCaughtInWave >= 6) {
+              this.score += 80;
+              this.audio.playPass(2);
+              this.emitCallout('★ 福星全收！完美 +80', 'gold');
+            } else if (this.starsCaughtInWave > 0) {
+              this.emitCallout(`空投结束 · 摘得 ${this.starsCaughtInWave}/6 颗福星！`, 'sky');
+            }
           }
+          this.pushStats(true);
           continue;
         }
-        scale = 1 - t.taken / 0.19;
+        const p = t.taken / 0.34;
+        scale = p < 0.35 ? 1 + p * 1.45 : Math.max(0.01, (1 - p) * 2.3);
+        extraY = p * 1.55;
+        spinBoost = 14;
       } else {
         scale = THREE.MathUtils.clamp((1.25 - rem) * 4, 0, 1);
-        t.catchable = rem < 0.38 && rem > -1.1;
-        if (rem < -1.1) {
-          scale = Math.max(0, 1 + (rem + 1.1) * 2.4);
+        t.catchable = rem < 0.52 && rem > -1.35;
+        if (rem < -1.35) {
+          // MISSED animation: clearly drops down and fades out (opposite of caught upward pop!)
+          const missP = -(rem + 1.35) * 2.2;
+          extraY = -missP * 1.15;
+          scale = Math.max(0, 1 - missP);
           if (scale === 0) {
             t.live = false;
             t.catchable = false;
             this.starsDroppedInWave++;
+            if (this.starsDroppedInWave >= 6 && !isDemo && this.starsCaughtInWave > 0) {
+              this.emitCallout(`空投结束 · 摘得 ${this.starsCaughtInWave}/6 颗福星！`, 'sky');
+            }
+            this.pushStats(true);
             continue;
           }
         }
 
-        // Check if either player hand reaches the star!
+        // Check if either player hand OR forearm reaches the star!
         if (t.catchable && this.phase !== 'calibrating' && this.phase !== 'countdown') {
           const fig = this.input.camera && !isDemo ? this.rawBody : this.displayFigure;
+          let caught = false;
           for (const side of [0, 1] as const) {
             const [ex, ey] = fig.e[side];
             const [wx, wy] = fig.w[side];
             const len = Math.hypot(wx - ex, wy - ey) || 1;
-            const px = wx + ((wx - ex) / len) * 0.22;
-            const py = wy + ((wy - ey) / len) * 0.22;
-            if (Math.hypot(px - t.x, py - t.y) < 0.85) {
-              t.taken = 0.001;
-              t.catchable = false;
-              this.starsCaughtInWave++;
-              if (!isDemo) {
-                this.starsCaught++;
-                this.score += 25;
-                this.moves++;
-                this.audio.playCatchStar(this.starsCaughtInWave);
-              }
-              this.emitParticles(t.x * POSE_SCALE, poseUnitToWorldY(t.y), 0.1, 10, [0xffd23f, 0xef4444, 0xffffff], 4.5, 0.24, 0.55, 5);
+            const tipX = wx + ((wx - ex) / len) * 0.28;
+            const tipY = wy + ((wy - ey) / len) * 0.28;
+            const midX = (ex + wx) * 0.5;
+            const midY = (ey + wy) * 0.5;
+            const dist = Math.min(
+              Math.hypot(tipX - t.x, tipY - t.y),
+              Math.hypot(wx - t.x, wy - t.y),
+              Math.hypot(midX - t.x, midY - t.y),
+            );
+            if (dist < 1.08) {
+              caught = true;
               break;
             }
+          }
+          if (caught) {
+            t.taken = 0.001;
+            t.catchable = false;
+            this.starsCaughtInWave++;
+            this.bounce = Math.max(this.bounce, 0.48);
+            this.fovKick = Math.max(this.fovKick, 1.8);
+            if (!isDemo) {
+              this.starsCaught++;
+              this.score += 25;
+              this.moves++;
+              this.audio.playCatchStar(this.starsCaughtInWave);
+              this.emitCallout(`★ 摘星成功！+25 (${this.starsCaughtInWave}/6)`, 'gold');
+            }
+            this.emitParticles(
+              t.x * POSE_SCALE,
+              poseUnitToWorldY(t.y),
+              0.15,
+              18,
+              [0xfde047, 0xfbbf24, 0xffffff, 0x22c55e],
+              6.2,
+              0.28,
+              0.65,
+              4,
+            );
           }
         }
       }
@@ -1522,18 +1583,37 @@ export class PoseRushGame {
       const sx = THREE.MathUtils.lerp(t.x * POSE_SCALE, t.from.x, q) + 0.05 * Math.sin(2.2 * this.clock + t.turn);
       const sy =
         THREE.MathUtils.lerp(poseUnitToWorldY(t.y) - 0.1, t.from.y + 0.5, q) +
-        0.85 * Math.sin(frac * Math.PI);
+        0.85 * Math.sin(frac * Math.PI) +
+        extraY;
       const sz = THREE.MathUtils.lerp(0.05, t.from.z + 1.1, q);
 
+      const pulse = t.catchable ? 1.08 + 0.1 * Math.sin(14 * this.clock + i) : 1;
       this.tmpObj.position.set(sx, sy, sz);
-      this.tmpObj.rotation.set(0, t.turn + 1.1 * this.clock, 0.14 * Math.sin(2.5 * this.clock + t.turn));
-      this.tmpObj.scale.setScalar(0.88 * scale);
+      this.tmpObj.rotation.set(0, t.turn + spinBoost * this.clock, 0.14 * Math.sin(2.5 * this.clock + t.turn));
+      this.tmpObj.scale.setScalar(0.95 * scale * pulse);
       this.tmpObj.updateMatrix();
       this.airdropMesh.setMatrixAt(i, this.tmpObj.matrix);
+
+      // Show bright pulsing golden ring around star when it's in catchable hand range!
+      if (t.catchable && t.taken === 0) {
+        ringCount++;
+        this.tmpObj.position.set(sx, sy, sz + 0.05);
+        this.tmpObj.rotation.set(0, 0, this.clock * 2.5);
+        this.tmpObj.scale.setScalar(0.95 + 0.16 * Math.sin(12 * this.clock + i));
+        this.tmpObj.updateMatrix();
+        this.starRingMesh.setMatrixAt(i, this.tmpObj.matrix);
+      } else {
+        this.tmpObj.position.set(0, -100, 0);
+        this.tmpObj.scale.setScalar(0.001);
+        this.tmpObj.updateMatrix();
+        this.starRingMesh.setMatrixAt(i, this.tmpObj.matrix);
+      }
     }
 
     this.airdropMesh.visible = liveCount > 0;
+    this.starRingMesh.visible = ringCount > 0;
     if (liveCount > 0) this.airdropMesh.instanceMatrix.needsUpdate = true;
+    if (ringCount > 0) this.starRingMesh.instanceMatrix.needsUpdate = true;
     void this.tmpHand;
   }
 
@@ -1652,6 +1732,8 @@ export class PoseRushGame {
       perfects: this.perfects,
       perfectStreak: this.perfectStreak,
       starsCaught: this.starsCaught,
+      airdropActive: this.flightTimer >= 0 || this.treats.some((t) => t.live),
+      airdropCaught: this.starsCaughtInWave,
       combo: this.combo,
       maxCombo: this.maxCombo,
       hits: this.hits,
@@ -1683,7 +1765,7 @@ export class PoseRushGame {
     if (!force && this.phase !== 'running' && this.phase !== 'ended') return;
     const s = this.buildStats();
     const timeTick = s.duration > 0 ? Math.ceil(s.duration - s.elapsed) : Math.floor(s.elapsed);
-    const key = `${s.score}|${timeTick}|${s.currentPoseName}|${Math.round(s.holdProgress * 20)}|${s.verdict.body ? 1 : 0}${s.verdict.arms[0] ? 1 : 0}${s.verdict.arms[1] ? 1 : 0}|${s.callout?.id ?? 0}|${s.stageLabel}`;
+    const key = `${s.score}|${timeTick}|${s.currentPoseName}|${Math.round(s.holdProgress * 20)}|${s.verdict.body ? 1 : 0}${s.verdict.arms[0] ? 1 : 0}${s.verdict.arms[1] ? 1 : 0}|${s.callout?.id ?? 0}|${s.stageLabel}|${s.airdropActive ? 1 : 0}:${s.airdropCaught}`;
     if (!force && key === this.lastSentStatsKey) return;
     this.lastSentStatsKey = key;
     this.callbacks.onStats(s);

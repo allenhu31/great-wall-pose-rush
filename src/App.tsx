@@ -52,6 +52,8 @@ const INITIAL_STATS: GameStats = {
   perfects: 0,
   perfectStreak: 0,
   starsCaught: 0,
+  airdropActive: false,
+  airdropCaught: 0,
   combo: 0,
   maxCombo: 0,
   hits: 0,
@@ -1094,6 +1096,30 @@ const PlayerHudOverlay: React.FC<{
             <LimbChip label="身姿" ok={stats.verdict.body} />
             <LimbChip label="右臂" ok={stats.verdict.arms[1]} />
           </div>
+
+          {/* Live 6-Star Airdrop Tracker Pill */}
+          {stats.airdropActive && (
+            <div className="mt-2 pt-1.5 border-t border-amber-400/30 flex items-center justify-between gap-1.5">
+              <span className="text-[10px] font-black text-amber-300">摘福星</span>
+              <div className="flex items-center gap-0.5 text-sm leading-none">
+                {[0, 1, 2, 3, 4, 5].map((idx) => (
+                  <span
+                    key={idx}
+                    className={
+                      idx < stats.airdropCaught
+                        ? 'text-yellow-300 drop-shadow-[0_0_6px_rgba(253,224,71,0.9)] scale-110 transition'
+                        : 'text-slate-600'
+                    }
+                  >
+                    ★
+                  </span>
+                ))}
+              </div>
+              <span className="text-[10px] font-mono font-bold text-amber-200">
+                {stats.airdropCaught}/6
+              </span>
+            </div>
+          )}
         </div>
 
         {!dual && <div className="w-24" />}
