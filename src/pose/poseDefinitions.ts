@@ -103,6 +103,35 @@ export const FINALE_POSE: PoseDef = {
 
 export const POSE_TIERS: PoseDef[][] = [EASY_POSES, MEDIUM_POSES, HARD_POSES];
 export const ALL_POSES: PoseDef[] = [...EASY_POSES, ...MEDIUM_POSES, ...HARD_POSES];
+export const TUTORIAL_POSES: PoseDef[] = [...ALL_POSES, FINALE_POSE];
+
+/** Concise Chinese coaching hints for every pose in Beginner Tutorial mode. */
+export const POSE_HINTS: Record<string, string> = {
+  stars: '双手高举向斜上方张开（像摘星星一样）',
+  panda: '双臂向身体左右两侧大大张开（T 字大拥抱）',
+  wave: '单手举高挥手打招呼，另一只手自然放下',
+  strong: '双臂平举并屈肘向上握拳，展示大力士肌肉！',
+  robot: '一侧手臂向上弯、另一侧手臂向下弯（机械舞）',
+  frog: '保持双手放松，身体向下深蹲！',
+  dodge: '保持站直，身体向一侧大幅跨步或侧倾躲闪',
+  tada: '双臂向斜下方 45° 张开（亮相定格）',
+  bunny: '双手抬到头顶两侧，屈肘比出兔子耳朵',
+  dab: '一臂斜上伸直，另一臂斜举过额头（酷炫 Dab！）',
+  jumpjoy: '双脚轻盈向上起跳离开地面！',
+  penguin: '双手斜下微张像企鹅翅膀，同时身体向一侧倾斜',
+  crane: '一臂高举向斜上，另一臂向斜下伸展（白鹤亮翅）',
+  crab: '向下深蹲的同时，双臂向两侧水平打开！',
+  yay: '双手高举过头顶的同时向上起跳欢呼！',
+  tree: '双手在头顶合十（像树尖），单腿视觉会自动配合！',
+  kick: '一臂平伸出拳，另一臂收于胸前护架（自动配侧踢腿）',
+  sumo: '双臂斜下撑开，身体用力向下深蹲（相扑扎马步）',
+  ninja: '一边向下半蹲，一边向一侧跨步闪避！',
+  disco: '一臂指向斜上方，另一臂放下，同时向反方向侧倾',
+  starjump: '双手向斜上方大张开，同时向上起跳！',
+  rocket: '向下深蹲蓄力，同时双手高举过头顶并拢（火箭发射）',
+  rainbow: '双臂举过头顶并偏向同一侧，划出一道彩虹弧线',
+  superstar: '终极绝招！双手高举斜上大张开，光芒万丈！',
+};
 
 /** Rhythmic Drum Parade sequences (A-B-A-B-C) */
 export const MARCH_SEQUENCES: PoseDef[][] = [

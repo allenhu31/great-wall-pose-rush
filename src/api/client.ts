@@ -22,6 +22,7 @@ export interface BestLeaderboardEntry {
   maxCombo: number;
   elapsedSec: number;
   heroId: string;
+  playerCount?: number;
   achievedAt: number;
 }
 

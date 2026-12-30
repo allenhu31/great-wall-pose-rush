@@ -3,8 +3,10 @@ import {
   Award,
   Box,
   Camera,
+  CheckCircle2,
   Flag,
   Flame,
+  GraduationCap,
   Infinity as InfinityIcon,
   Keyboard,
   LogIn,
@@ -81,6 +83,10 @@ const INITIAL_STATS: GameStats = {
   holdProgress: 0,
   verdict: { body: false, arms: [false, false], all: false },
   callout: null,
+  tutorialIndex: 0,
+  tutorialTotal: 24,
+  tutorialHint: '',
+  tutorialCompleted: false,
 };
 
 const INITIAL_TELEMETRY: PoseTelemetry = {
@@ -159,7 +165,16 @@ export default function App() {
   const [lbLoading, setLbLoading] = useState(false);
   const [rankSubmitResult, setRankSubmitResult] = useState<RunSubmitResponse | null>(null);
   const [rankSubmitNote, setRankSubmitNote] = useState<string | null>(null);
+  const [rankSubmitWinnerLabel, setRankSubmitWinnerLabel] = useState<string | null>(null);
+  const [tutorialDone, setTutorialDone] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gw_tutorial_done') === '1';
+    } catch {
+      return false;
+    }
+  });
   const pendingCameraAfterAuthRef = useRef(false);
+  const pendingTutorialAfterCalibRef = useRef(false);
 
   const [telemetry, setTelemetry] = useState<PoseTelemetry>(INITIAL_TELEMETRY);
   const [cameraReady, setCameraReady] = useState(false);
@@ -311,6 +326,18 @@ export default function App() {
     syncAllAudioMute(muted);
   }, [muted, syncAllAudioMute]);
 
+  // Persist tutorial completion badge once player finishes all 24 poses!
+  useEffect(() => {
+    if (phase === 'tutorial' && p1Stats.tutorialCompleted && !tutorialDone) {
+      setTutorialDone(true);
+      try {
+        localStorage.setItem('gw_tutorial_done', '1');
+      } catch {
+        // ignore storage restrictions
+      }
+    }
+  }, [phase, p1Stats.tutorialCompleted, tutorialDone]);
+
   // Sync phase into active game instances & BGM playback state
   useEffect(() => {
     p1GameRef.current?.setPhase(phase);
@@ -319,8 +346,8 @@ export default function App() {
     if (!bgm) return;
     if (phase === 'paused') {
       bgm.pause();
-    } else if (phase === 'running') {
-      bgm.setDucked(false);
+    } else if (phase === 'running' || phase === 'tutorial') {
+      bgm.setDucked(phase === 'tutorial');
       bgm.resume();
     } else if (phase === 'ended') {
       bgm.setDucked(true);
@@ -349,6 +376,7 @@ export default function App() {
     endedFlagsRef.current = [false, false];
     setRankSubmitResult(null);
     setRankSubmitNote(null);
+    setRankSubmitWinnerLabel(null);
     p1GameRef.current?.setSeed(seed);
     p2GameRef.current?.setSeed(seed);
     p1GameRef.current?.setDuration(duration);
@@ -383,13 +411,14 @@ export default function App() {
     };
   }, [phase]);
 
-  const launchCameraFlow = useCallback(async () => {
+  const launchCameraFlow = useCallback(async (forceSingle = false) => {
+    const activeCount: PlayerCount = forceSingle ? 1 : playerCount;
     setControlMode('camera');
     setCameraError(null);
     setCameraReady(false);
     p1ExtractorRef.current.reset();
     p2ExtractorRef.current.reset();
-    p1AdvisorRef.current.setZone(playerCount === 2 ? 'left' : 'full');
+    p1AdvisorRef.current.setZone(activeCount === 2 ? 'left' : 'full');
     p1AdvisorRef.current.reset();
     p2AdvisorRef.current.setZone('right');
     p2AdvisorRef.current.reset();
@@ -410,7 +439,7 @@ export default function App() {
     }
 
     try {
-      await trackerRef.current.startCamera(video, playerCount, (poses, nowMs) => {
+      await trackerRef.current.startCamera(video, activeCount, (poses, nowMs) => {
         const aspect = video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
         const isDual = playerCountRef.current === 2;
         const [p1Lm, p2Lm] = isDual ? assignTwoPlayerPoses(poses) : [poses[0] ?? null, null];
@@ -431,9 +460,14 @@ export default function App() {
             ? p1ExtractorRef.current.calibrated && p2ExtractorRef.current.calibrated
             : p1ExtractorRef.current.calibrated;
           if (ready) {
-            beginCountdown();
+            if (pendingTutorialAfterCalibRef.current) {
+              pendingTutorialAfterCalibRef.current = false;
+              setPhase('tutorial');
+            } else {
+              beginCountdown();
+            }
           }
-        } else if (curPhase === 'running' || curPhase === 'countdown') {
+        } else if (curPhase === 'running' || curPhase === 'countdown' || curPhase === 'tutorial') {
           p1ExtractorRef.current.update(p1Lm, p1InputRef.current, aspect, nowMs);
           p1GameRef.current?.setInput(p1InputRef.current);
           if (isDual) {
@@ -501,6 +535,7 @@ export default function App() {
   }, [playerCount, beginCountdown]);
 
   const startWithCamera = useCallback(() => {
+    pendingTutorialAfterCalibRef.current = false;
     // Endless Ranked Mode requires sign-in before starting!
     if (duration === 0 && !user) {
       pendingCameraAfterAuthRef.current = true;
@@ -510,6 +545,12 @@ export default function App() {
     }
     void launchCameraFlow();
   }, [duration, user, launchCameraFlow]);
+
+  const startTutorialWithCamera = useCallback(() => {
+    setPlayerCount(1);
+    pendingTutorialAfterCalibRef.current = true;
+    void launchCameraFlow(true);
+  }, [launchCameraFlow]);
 
   const handleAuthenticated = useCallback(
     (authedUser: AuthUser) => {
@@ -541,7 +582,12 @@ export default function App() {
     const [p1Lm, p2Lm] = latestPosesRef.current;
     p1ExtractorRef.current.forceCalibrate(p1Lm, aspect);
     if (playerCount === 2) p2ExtractorRef.current.forceCalibrate(p2Lm, aspect);
-    beginCountdown();
+    if (pendingTutorialAfterCalibRef.current) {
+      pendingTutorialAfterCalibRef.current = false;
+      setPhase('tutorial');
+    } else {
+      beginCountdown();
+    }
   }, [playerCount, beginCountdown]);
 
   const startWithKeyboard = useCallback(() => {
@@ -552,7 +598,12 @@ export default function App() {
     p2InputRef.current = createEmptyBodyInput();
     p1GameRef.current?.setInput(p1InputRef.current);
     p2GameRef.current?.setInput(p2InputRef.current);
-    beginCountdown();
+    if (pendingTutorialAfterCalibRef.current) {
+      pendingTutorialAfterCalibRef.current = false;
+      setPhase('tutorial');
+    } else {
+      beginCountdown();
+    }
   }, [stopCamera, beginCountdown]);
 
   const returnToLobby = useCallback(() => {
@@ -563,7 +614,7 @@ export default function App() {
 
   const finishEndlessNow = useCallback(() => {
     const p1Final = p1GameRef.current?.finishNow();
-    p2GameRef.current?.finishNow();
+    const p2Final = playerCountRef.current === 2 ? p2GameRef.current?.finishNow() : undefined;
     setPhase('ended');
 
     if (duration !== 0) return;
@@ -575,24 +626,38 @@ export default function App() {
       setRankSubmitNote('未登录状态成绩暂未上传，登录后即可参加天梯排名！');
       return;
     }
-    if (!p1Final || p1Final.elapsed < 5 || p1Final.score <= 0) {
+
+    // 2P Endless Ranked Mode: automatically pick the HIGHER score between P1 & P2!
+    const isTwoPlayer = playerCountRef.current === 2 && !!p2Final;
+    const p2Wins =
+      isTwoPlayer &&
+      !!p1Final &&
+      (p2Final.score > p1Final.score ||
+        (p2Final.score === p1Final.score && p2Final.wallsCleared > p1Final.wallsCleared));
+
+    const bestFinal = p2Wins ? p2Final : p1Final;
+    const bestHeroId = p2Wins ? p2Char.presetId ?? 'custom' : p1Char.presetId ?? 'custom';
+    const winnerTag = isTwoPlayer ? (p2Wins ? 'P2 朱红' : 'P1 青玉') : null;
+    setRankSubmitWinnerLabel(winnerTag);
+
+    if (!bestFinal || bestFinal.elapsed < 5 || bestFinal.score <= 0) {
       setRankSubmitNote('本局有效游玩不足 5 秒或积分为 0，暂未计入天梯榜。');
       return;
     }
 
-    setRankSubmitNote('正在上传天梯成绩...');
+    setRankSubmitNote(isTwoPlayer ? `正在上传双人最高分（${winnerTag} · ${bestFinal.score} 分）...` : '正在上传天梯成绩...');
     submitRankedRun({
       controlMode: 'camera',
       duration: 0,
-      score: p1Final.score,
-      wallsCleared: p1Final.wallsCleared,
-      wallsTotal: p1Final.wallsTotal,
-      perfects: p1Final.perfects,
-      starsCaught: p1Final.starsCaught,
-      maxCombo: p1Final.maxCombo,
-      elapsedSec: p1Final.elapsed,
-      calories: p1Final.calories,
-      heroId: p1Char.presetId ?? 'custom',
+      score: bestFinal.score,
+      wallsCleared: bestFinal.wallsCleared,
+      wallsTotal: bestFinal.wallsTotal,
+      perfects: bestFinal.perfects,
+      starsCaught: bestFinal.starsCaught,
+      maxCombo: bestFinal.maxCombo,
+      elapsedSec: bestFinal.elapsed,
+      calories: bestFinal.calories,
+      heroId: bestHeroId,
       playerCount: playerCountRef.current,
     })
       .then((res) => {
@@ -603,7 +668,7 @@ export default function App() {
       .catch((err) => {
         setRankSubmitNote(err instanceof Error ? err.message : '天梯成绩提交失败');
       });
-  }, [duration, user, p1Char.presetId]);
+  }, [duration, user, p1Char.presetId, p2Char.presetId]);
 
   // Cross-browser Fullscreen support (Windows Chrome/Edge + macOS Chrome/Safari)
   const toggleFullscreen = useCallback(async () => {
@@ -1054,20 +1119,36 @@ export default function App() {
               <div className="grid grid-cols-2 sm:grid-cols-1 gap-2">
                 <button
                   type="button"
-                  onClick={startWithKeyboard}
-                  className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold transition cursor-pointer"
+                  onClick={startTutorialWithCamera}
+                  className="relative flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/50 text-emerald-200 text-xs font-extrabold transition cursor-pointer"
                 >
-                  <Keyboard className="w-4 h-4 text-teal-300" />
-                  键盘快速试玩
+                  <GraduationCap className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <span>新手指引 (24招)</span>
+                  {!tutorialDone && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-amber-400 text-slate-950 text-[9px] font-black">
+                      推荐
+                    </span>
+                  )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setCharModalOpen(true)}
-                  className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-xs font-bold transition cursor-pointer"
-                >
-                  <Box className="w-4 h-4 text-amber-300 shrink-0" />
-                  <span className="truncate">更换人物 · {p1Char.name.replace(/ \(P1\)$/, '')}</span>
-                </button>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={startWithKeyboard}
+                    className="flex items-center justify-center gap-1 py-2 px-2 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-[11px] font-bold transition cursor-pointer"
+                  >
+                    <Keyboard className="w-3.5 h-3.5 text-teal-300 shrink-0" />
+                    <span className="truncate">键盘试玩</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCharModalOpen(true)}
+                    className="flex items-center justify-center gap-1 py-2 px-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-[11px] font-bold transition cursor-pointer"
+                    title={`当前角色：${p1Char.name}`}
+                  >
+                    <Box className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span className="truncate">换人物</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1101,6 +1182,150 @@ export default function App() {
           onSwitchKeyboard={startWithKeyboard}
           onCancel={returnToLobby}
         />
+      )}
+
+      {/* Beginner Pose Tutorial HUD Overlay (All 24 Poses!) */}
+      {phase === 'tutorial' && (
+        <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-4 sm:p-6">
+          {/* Top Tutorial Progress & Coaching Card */}
+          <div className="pointer-events-auto mx-auto w-full max-w-xl rounded-3xl bg-slate-950/88 border border-emerald-400/45 px-5 py-4 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <GraduationCap className="w-5 h-5 text-emerald-300" />
+                <span className="text-sm font-black text-emerald-200">
+                  新手指引 · 已掌握 {Math.min(p1Stats.tutorialIndex, p1Stats.tutorialTotal)} / {p1Stats.tutorialTotal} 招
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {!p1Stats.tutorialCompleted && (
+                  <button
+                    type="button"
+                    onClick={() => p1GameRef.current?.skipTutorialPose()}
+                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 text-[11px] font-bold text-slate-200 transition cursor-pointer"
+                  >
+                    跳过此招
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (duration === 0 && !user && controlMode === 'camera') {
+                      setDuration(90);
+                    }
+                    beginCountdown();
+                  }}
+                  className="px-3 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-[11px] font-black text-slate-950 shadow transition cursor-pointer"
+                >
+                  直接开始实战
+                </button>
+                <button
+                  type="button"
+                  onClick={returnToLobby}
+                  className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] font-semibold text-slate-300 transition cursor-pointer"
+                >
+                  返回大厅
+                </button>
+              </div>
+            </div>
+
+            {/* 24-Pose Progress Bar */}
+            <div className="grid grid-cols-12 gap-1">
+              {Array.from({ length: p1Stats.tutorialTotal }, (_, i) => (
+                <div
+                  key={i}
+                  className={`h-1.5 rounded-full transition-all ${
+                    i < p1Stats.tutorialIndex
+                      ? 'bg-emerald-400'
+                      : i === p1Stats.tutorialIndex && !p1Stats.tutorialCompleted
+                        ? 'bg-amber-400 animate-pulse'
+                        : 'bg-slate-800'
+                  }`}
+                />
+              ))}
+            </div>
+
+            {!p1Stats.tutorialCompleted && (
+              <div className="space-y-2 pt-0.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-lg font-black text-amber-200">
+                    #{p1Stats.tutorialIndex + 1} {p1Stats.currentPoseName}
+                  </div>
+                  <div className="text-xs font-bold text-amber-300/75 uppercase">{p1Stats.currentPoseEn}</div>
+                </div>
+                <p className="text-xs font-semibold text-emerald-200/95">
+                  动作要领：{p1Stats.tutorialHint}
+                </p>
+
+                {/* Hold progress bar */}
+                <div className="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden border border-white/10">
+                  <div
+                    className="h-full bg-gradient-to-r from-emerald-400 to-yellow-300 transition-all duration-75"
+                    style={{ width: `${Math.round(p1Stats.holdProgress * 100)}%` }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] font-bold">
+                  <div className="flex items-center gap-2">
+                    <LimbChip label="左臂" ok={p1Stats.verdict.arms[0]} />
+                    <LimbChip label="身姿" ok={p1Stats.verdict.body} />
+                    <LimbChip label="右臂" ok={p1Stats.verdict.arms[1]} />
+                  </div>
+                  <span className="text-slate-400">
+                    {controlMode === 'keyboard' ? '按住 [空格] 快速模拟姿势' : '摆对并保持 0.5 秒自动通关'}
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Center Callout during Tutorial */}
+          {p1Stats.callout && !p1Stats.tutorialCompleted && (
+            <div key={p1Stats.callout.id} className="mx-auto my-auto text-center animate-bounce">
+              <div className="text-2xl sm:text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-yellow-200 to-emerald-300 drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)]">
+                {p1Stats.callout.text}
+              </div>
+            </div>
+          )}
+
+          {/* Tutorial All 24 Poses Completed Celebration Card */}
+          {p1Stats.tutorialCompleted && (
+            <div className="pointer-events-auto mx-auto my-auto w-full max-w-md rounded-3xl border border-amber-400/55 bg-slate-900/95 p-6 text-center space-y-4 shadow-2xl">
+              <CheckCircle2 className="w-12 h-12 text-emerald-400 mx-auto" />
+              <div>
+                <h2 className="text-2xl font-black text-amber-200">24 招秘籍全部练成！</h2>
+                <p className="text-xs text-slate-300 mt-1">
+                  你已掌握长城穿墙秀的全部基础、进阶与终极招式，现在可以正式开启挑战了！
+                </p>
+              </div>
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (duration === 0 && !user && controlMode === 'camera') {
+                      pendingCameraAfterAuthRef.current = true;
+                      setAuthReason('24 招已全部通关！登录后即可立即开启「不限时 ∞ 天梯挑战」！');
+                      setAuthModalOpen(true);
+                      return;
+                    }
+                    beginCountdown();
+                  }}
+                  className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-red-600 via-amber-500 to-yellow-500 hover:from-red-500 hover:to-yellow-400 text-slate-950 font-black text-base shadow-xl cursor-pointer"
+                >
+                  立即开始正式挑战！
+                </button>
+                <button
+                  type="button"
+                  onClick={returnToLobby}
+                  className="w-full py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-slate-200 font-bold text-sm cursor-pointer"
+                >
+                  返回大厅选模式 / 换人物
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div />
+        </div>
       )}
 
       {/* Countdown Overlay */}
@@ -1188,8 +1413,8 @@ export default function App() {
                     <Trophy className="w-5 h-5 text-yellow-300 shrink-0" />
                     <span>
                       {rankSubmitResult.isNewBest
-                        ? `刷新个人天梯纪录！当前全服第 ${rankSubmitResult.bestRank ?? '-'} 名`
-                        : `已计入长城天梯！当前全服第 ${rankSubmitResult.bestRank ?? '-'} 名`}
+                        ? `${rankSubmitWinnerLabel ? `双人天梯取高分入榜（${rankSubmitWinnerLabel}）· ` : ''}刷新个人天梯纪录！当前全服第 ${rankSubmitResult.bestRank ?? '-'} 名`
+                        : `${rankSubmitWinnerLabel ? `双人天梯取高分入榜（${rankSubmitWinnerLabel}）· ` : ''}已计入长城天梯！当前全服第 ${rankSubmitResult.bestRank ?? '-'} 名`}
                     </span>
                   </div>
                   <span className="text-xs font-mono font-bold text-teal-200">

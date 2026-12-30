@@ -17,8 +17,10 @@ import {
   FINALE_POSE,
   MARCH_SEQUENCES,
   NEUTRAL_FIGURE,
+  POSE_HINTS,
   POSE_SCALE,
   POSE_TIERS,
+  TUTORIAL_POSES,
   applyMagnetizedPull,
   buildTextbookFigure,
   cloneFigure,
@@ -258,6 +260,9 @@ export class PoseRushGame {
   private activeCallout: CalloutEvent | null = null;
   private calloutClearAt = 0;
   private lastStatsPush = 0;
+  private tutorialIndex = 0;
+  private tutorialCompleted = false;
+  private tutorialNextAt = 0;
   private avgFrameMs = 16.6;
   private lowFpsDuration = 0;
   private currentPixelRatio = 1;
@@ -555,11 +560,85 @@ export class PoseRushGame {
     this.phase = next;
     if (next === 'lobby' && prev !== 'lobby') {
       this.resetMatch(true);
+    } else if (next === 'tutorial') {
+      this.startTutorial();
     } else if (next === 'calibrating' || next === 'countdown') {
       this.resetMatch(false);
     } else if (next === 'running' && prev !== 'paused') {
       this.resetMatch(false);
     }
+  }
+
+  /** Start interactive 24-pose Beginner Tutorial with stationary pressure-free cutout walls! */
+  startTutorial(): void {
+    this.resetMatch(false);
+    for (const w of this.walls) w.board.hide();
+    this.walls = [];
+    this.phase = 'tutorial';
+    this.tutorialIndex = 0;
+    this.tutorialCompleted = false;
+    this.tutorialNextAt = 0;
+    this.spawnTutorialWall(0);
+    this.emitCallout('新手指引 · 摆出当前墙面招式！', 'sky');
+    this.pushStats(true);
+  }
+
+  skipTutorialPose(): void {
+    if (this.phase !== 'tutorial' || this.tutorialCompleted) return;
+    const front = this.walls.find((w) => !w.result);
+    if (front) {
+      front.result = 'pass';
+      front.after = 0;
+    }
+    this.advanceTutorialStep(true);
+  }
+
+  private spawnTutorialWall(index: number): void {
+    const pose = TUTORIAL_POSES[index];
+    if (!pose) return;
+    const board = this.boards.find((b) => !this.walls.some((w) => w.board === b)) ?? this.boards[0];
+    const shaped: PoseDef = { ...pose, flip: false };
+    board.configure(shaped, false);
+    board.group.visible = true;
+    const wall: ActiveWall = {
+      board,
+      pose: shaped,
+      kind: index === TUTORIAL_POSES.length - 1 ? 'final' : 'plain',
+      due: Infinity,
+      at: 3.8,
+      start: 0,
+      from: 0,
+      swing: 0,
+      z: -3.8,
+      drops: 0,
+      fallen: 0,
+      landed: false,
+      legible: true,
+      held: 0,
+      holdDuration: 0.52,
+      matchedAt: -9,
+      jumpedAt: -9,
+      reachedAt: 0,
+      result: '',
+      after: 0,
+    };
+    this.walls.push(wall);
+    this.pushStats(true);
+  }
+
+  private advanceTutorialStep(skipped = false): void {
+    this.tutorialIndex++;
+    if (this.tutorialIndex >= TUTORIAL_POSES.length) {
+      this.tutorialCompleted = true;
+      this.arena.transitionMood(MOODS.finale, 0.9);
+      this.fireworkCount = 7;
+      this.party = true;
+      this.audio.playFinale();
+      this.emitCallout('🎉 24 招全通关！随时可以开始实战！', 'gold');
+    } else {
+      this.tutorialNextAt = this.clock + (skipped ? 0.45 : 0.78);
+    }
+    this.pushStats(true);
   }
 
   private resetMatch(isDemo: boolean): void {
@@ -887,7 +966,13 @@ export class PoseRushGame {
 
     const isRunning = this.phase === 'running';
     const isDemo = this.phase === 'lobby';
+    const isTutorial = this.phase === 'tutorial';
     const active = isRunning || isDemo;
+
+    if (isTutorial && !this.tutorialCompleted && this.tutorialNextAt > 0 && this.clock >= this.tutorialNextAt) {
+      this.tutorialNextAt = 0;
+      this.spawnTutorialWall(this.tutorialIndex);
+    }
 
     if (isRunning) {
       this.elapsed += dt;
@@ -986,12 +1071,14 @@ export class PoseRushGame {
   private updatePlayerAndJudging(dt: number, frontWall: ActiveWall | null, isDemo: boolean): void {
     const legibleWall = frontWall?.legible ? frontWall : null;
 
+    const isLiveControl = this.phase === 'running' || this.phase === 'tutorial';
+
     // 1. Build rawBody from either live webcam 7-joints, Demo Auto-Pilot, or Keyboard Quick-Pose!
-    if (this.input.camera && !isDemo && this.phase === 'running') {
+    if (this.input.camera && !isDemo && isLiveControl) {
       this.readWebcamJoints(dt);
     } else if (isDemo) {
       this.runAutoPilot(frontWall);
-    } else if (this.phase === 'running') {
+    } else if (isLiveControl) {
       this.runKeyboardPose(dt, frontWall);
     } else {
       this.rawBody = cloneFigure(NEUTRAL_FIGURE);
@@ -1034,7 +1121,7 @@ export class PoseRushGame {
     this.verdict.all = fullyGood;
 
     // Tactile Magnetic Snap Trigger: fire crisp click + limb pop + micro-sparks on lock-in!
-    if (legibleWall && this.phase === 'running') {
+    if (legibleWall && (this.phase === 'running' || this.phase === 'tutorial')) {
       const snapL = this.verdict.arms[0] && !this.prevSnapArms[0];
       const snapR = this.verdict.arms[1] && !this.prevSnapArms[1];
       const snapAll = fullyGood && !this.prevSnapAll;
@@ -1064,7 +1151,7 @@ export class PoseRushGame {
       this.prevSnapAll = fullyGood;
     }
 
-    // Early Hold Progress -> PERFECT Bell!
+    // Early Hold Progress -> PERFECT Bell (and instant pass + next pose in Beginner Tutorial!)
     if (legibleWall && !legibleWall.pose.jump) {
       const prevHeld = legibleWall.held;
       legibleWall.held = THREE.MathUtils.clamp(
@@ -1073,11 +1160,34 @@ export class PoseRushGame {
         1,
       );
       if (prevHeld < 1 && legibleWall.held >= 1) {
-        if (!isDemo) this.audio.playPerfectBell();
-        this.bounce = Math.max(this.bounce, 0.55);
+        if (this.phase === 'tutorial' && !legibleWall.result) {
+          legibleWall.result = 'pass';
+          legibleWall.after = 0;
+          this.bounce = 1;
+          this.whirl = 1;
+          this.fovKick = 3.2;
+          this.audio.playPass(2);
+          this.emitCallout(`✓ 掌握：${legibleWall.pose.name}！`, 'gold');
+          this.emitParticles(this.avatar.getWorldX(), 1.5, -0.2, 26, CONFETTI_COLORS, 7.5, 0.34, 0.9, 6.5);
+          this.advanceTutorialStep(false);
+        } else {
+          if (!isDemo) this.audio.playPerfectBell();
+          this.bounce = Math.max(this.bounce, 0.55);
+        }
       }
     } else if (legibleWall) {
       legibleWall.held = fullyGood ? 1 : 0;
+      if (this.phase === 'tutorial' && fullyGood && !legibleWall.result) {
+        legibleWall.result = 'pass';
+        legibleWall.after = 0;
+        this.bounce = 1;
+        this.whirl = 1;
+        this.fovKick = 3.2;
+        this.audio.playPass(2);
+        this.emitCallout(`✓ 掌握：${legibleWall.pose.name}！`, 'gold');
+        this.emitParticles(this.avatar.getWorldX(), 1.5, -0.2, 26, CONFETTI_COLORS, 7.5, 0.34, 0.9, 6.5);
+        this.advanceTutorialStep(false);
+      }
     }
 
     // 85% Magnetized Pose Pull-In!
@@ -1261,7 +1371,9 @@ export class PoseRushGame {
       const w = this.walls[i];
       const grp = w.board.group;
 
-      if (w.result === 'fail') {
+      if (this.phase === 'tutorial') {
+        w.z = w.result === 'pass' ? w.z + 5.5 * dt : -3.8;
+      } else if (w.result === 'fail') {
         w.z = w.after < 0.3 ? Math.min(w.z, -0.5) - 1.5 * dt : w.z + stepMetres;
       } else if (w.result === 'pass') {
         w.z += stepMetres;
@@ -1333,8 +1445,8 @@ export class PoseRushGame {
       const isFront = w === front;
       w.board.updateVisuals(dt, this.clock, isFront && w.legible && this.verdict.all ? 1 : 0, isFront ? w.held : 0);
 
-      // Arrival Resolution!
-      if (!w.result && this.tau >= w.due - 0.02) {
+      // Arrival Resolution! (disabled in tutorial — tutorial passes only on pose hold/jump!)
+      if (this.phase !== 'tutorial' && !w.result && this.tau >= w.due - 0.02) {
         this.resolveWall(w);
       }
 
@@ -1835,14 +1947,18 @@ export class PoseRushGame {
         all: this.verdict.all,
       },
       callout: this.activeCallout,
+      tutorialIndex: this.tutorialIndex,
+      tutorialTotal: TUTORIAL_POSES.length,
+      tutorialHint: front?.pose ? POSE_HINTS[front.pose.id] ?? '模仿墙面剪影摆出相同姿势！' : '',
+      tutorialCompleted: this.tutorialCompleted,
     };
   }
 
   private pushStats(force: boolean): void {
-    if (!force && this.phase !== 'running' && this.phase !== 'ended') return;
+    if (!force && this.phase !== 'running' && this.phase !== 'tutorial' && this.phase !== 'ended') return;
     const s = this.buildStats();
     const timeTick = s.duration > 0 ? Math.ceil(s.duration - s.elapsed) : Math.floor(s.elapsed);
-    const key = `${s.score}|${timeTick}|${s.currentPoseName}|${Math.round(s.holdProgress * 20)}|${s.verdict.body ? 1 : 0}${s.verdict.arms[0] ? 1 : 0}${s.verdict.arms[1] ? 1 : 0}|${s.callout?.id ?? 0}|${s.stageLabel}|${s.airdropActive ? 1 : 0}:${s.airdropCaught}`;
+    const key = `${s.score}|${timeTick}|${s.currentPoseName}|${Math.round(s.holdProgress * 20)}|${s.verdict.body ? 1 : 0}${s.verdict.arms[0] ? 1 : 0}${s.verdict.arms[1] ? 1 : 0}|${s.callout?.id ?? 0}|${s.stageLabel}|${s.airdropActive ? 1 : 0}:${s.airdropCaught}|${s.tutorialIndex}:${s.tutorialCompleted ? 1 : 0}`;
     if (!force && key === this.lastSentStatsKey) return;
     this.lastSentStatsKey = key;
     this.callbacks.onStats(s);

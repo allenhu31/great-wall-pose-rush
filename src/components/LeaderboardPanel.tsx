@@ -121,7 +121,7 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({
                 const primaryScore = mode === 'best' ? entry.bestScore : entry.totalScore;
                 const subText =
                   mode === 'best' && 'wallsCleared' in entry
-                    ? `穿墙 ${entry.wallsCleared} · ${fmtDuration(entry.elapsedSec)} · ${heroLabel}`
+                    ? `穿墙 ${entry.wallsCleared} · ${fmtDuration(entry.elapsedSec)} · ${heroLabel}${entry.playerCount === 2 ? ' · 双人' : ''}`
                     : `${entry.runCount} 局 · 最高 ${entry.bestScore}`;
 
                 return (

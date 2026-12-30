@@ -5,6 +5,7 @@ export type ControlMode = 'camera' | 'keyboard';
 export type GamePhase =
   | 'lobby'
   | 'calibrating'
+  | 'tutorial'
   | 'countdown'
   | 'running'
   | 'paused'
@@ -172,6 +173,10 @@ export interface GameStats {
   holdProgress: number; // 0..1
   verdict: PoseVerdict;
   callout: CalloutEvent | null;
+  tutorialIndex: number;
+  tutorialTotal: number;
+  tutorialHint: string;
+  tutorialCompleted: boolean;
 }
 
 export type CharacterPresetId =

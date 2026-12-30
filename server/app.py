@@ -248,6 +248,7 @@ def build_leaderboard_payload(current_user_id: Optional[int]) -> Dict[str, Any]:
                             r.max_combo,
                             r.elapsed_sec,
                             r.hero_id,
+                            r.player_count,
                             r.created_at,
                             ROW_NUMBER() OVER (
                                 PARTITION BY r.user_id
@@ -277,6 +278,7 @@ def build_leaderboard_payload(current_user_id: Optional[int]) -> Dict[str, Any]:
                         b.max_combo,
                         b.elapsed_sec,
                         b.hero_id,
+                        b.player_count,
                         b.created_at AS achieved_at,
                         t.run_count,
                         t.total_score,
@@ -308,6 +310,7 @@ def build_leaderboard_payload(current_user_id: Optional[int]) -> Dict[str, Any]:
                             "maxCombo": r["max_combo"],
                             "elapsedSec": round(float(r["elapsed_sec"]), 1),
                             "heroId": r["hero_id"],
+                            "playerCount": r["player_count"],
                             "achievedAt": r["achieved_at"],
                         }
                     )
