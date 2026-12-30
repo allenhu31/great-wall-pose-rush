@@ -7,6 +7,8 @@ import {
   Flame,
   Infinity as InfinityIcon,
   Keyboard,
+  Maximize2,
+  Minimize2,
   Music,
   Pause,
   Play,
@@ -122,6 +124,7 @@ export default function App() {
   const [controlMode, setControlMode] = useState<ControlMode>('camera');
   const [countdownNum, setCountdownNum] = useState<number>(3);
   const [muted, setMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const [turboMode, setTurboMode] = useState<boolean>(() => {
     if (typeof navigator === 'undefined') return false;
     return /macintosh|mac os x/i.test(navigator.userAgent);
@@ -479,6 +482,42 @@ export default function App() {
     setPhase('ended');
   }, []);
 
+  // Cross-browser Fullscreen support (Windows Chrome/Edge + macOS Chrome/Safari)
+  const toggleFullscreen = useCallback(async () => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const root = document.documentElement as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } else {
+        if (root.requestFullscreen) await root.requestFullscreen();
+        else if (root.webkitRequestFullscreen) await root.webkitRequestFullscreen();
+      }
+    } catch {
+      // Ignore if browser rejects fullscreen gesture
+    }
+  }, []);
+
+  useEffect(() => {
+    const syncFs = () => {
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+      window.dispatchEvent(new Event('resize'));
+    };
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
   // Keyboard controls for 1P and 2P play + Pause toggle
   useEffect(() => {
     const keys = new Set<string>();
@@ -513,6 +552,11 @@ export default function App() {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (charModalOpen) return;
+      if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        void toggleFullscreen();
+        return;
+      }
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (phaseRef.current === 'running') {
           setPhase('paused');
@@ -541,7 +585,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [charModalOpen]);
+  }, [charModalOpen, toggleFullscreen]);
 
   // Character Studio handlers
   const handleSelectPreset = async (player: 1 | 2, presetId: CharacterPresetId) => {
@@ -678,6 +722,15 @@ export default function App() {
         >
           <Zap className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">{turboMode ? '极速流畅' : '高画质'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => void toggleFullscreen()}
+          className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-amber-300/35 text-amber-100 text-xs font-bold shadow-lg transition cursor-pointer"
+          title={isFullscreen ? '退出全屏 (F / Esc)' : '全屏沉浸体验 (快捷键 F)'}
+        >
+          {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+          <span className="hidden sm:inline">{isFullscreen ? '退出全屏' : '全屏'}</span>
         </button>
         <button
           type="button"
