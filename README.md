@@ -9,7 +9,7 @@
 **Great Wall Pose Rush** is a browser-based **3D webcam motion-tracking pose game** inspired by *Pose Rush*, reimagined along **The Great Wall of China**. Strike 24 dynamic full-body poses to slip through oncoming carved cutout walls — solo or head-to-head in **2-Player Split-Screen** using a single webcam!
 
 - **Live Demo (HTTPS)**: https://dongxu.is-a.dev/pose-rush/
-- **Version**: `v1.0.0` (V1)
+- **Version**: `v1.1.0` (V1.1 — Added Unlimited / Endless Mode `∞`)
 
 ### Key Features
 
@@ -27,8 +27,9 @@
   - Requires only 7 upper-body landmarks (nose, shoulders, elbows, wrists) with shrug compensation (`SHRUG_COMP = 0.12`), procedural legs, continuous proximity magnetic pull-in + **94% snappy lock-in** with tactile audio/spark feedback.
   - **Self-hosted AI model & WASM** cached persistently via the browser Cache API + background pre-warming in the Lobby for near-instant camera startup.
 
-- **1P Solo & 2P Split-Screen Simultaneous Versus**
+- **1P Solo & 2P Split-Screen Simultaneous Versus + Endless Mode (`∞`)**
   - **Single webcam tracks both players simultaneously** (`numPoses: 2`, left half P1 vs right half P2).
+  - Flexible durations: **60s / 90s / 120s** timed matches or **Unlimited (`∞`) Endless Mode** with continuous sky mood cycling and on-demand Finish & Scoreboard.
   - Deterministic seeded PRNG guarantees both players face the **exact same wall sequence** for fair competition, with live score lead banner and a Winner Podium summary.
 
 - **5 Selectable Heroes + Custom `.glb` Character Studio**
@@ -74,7 +75,7 @@ npm run build
 **长城穿墙秀（Great Wall Pose Rush）** 是一款基于浏览器的 **3D 摄像头体感穿墙健身游戏**，以**中国万里长城**为核心主题，支持 **单人闯关（1P）** 与 **单摄像头双人分屏同时竞赛（2P）**，打开 Windows 或 macOS 浏览器即可零安装开玩。
 
 - **在线体验（HTTPS）**：https://dongxu.is-a.dev/pose-rush/
-- **版本**：`v1.0.0`（V1）
+- **版本**：`v1.1.0`（V1.1 — 新增不限时无尽模式 `∞`）
 
 ### 核心特色
 
@@ -92,8 +93,9 @@ npm run build
   - 仅需上半身 7 个关键点（鼻、双肩、双肘、双腕）即可驱动全身镜像，自带耸肩防误判补偿、**接近引力区 + 94% 咔哒磁吸锁槽** 及声光粒子反馈。
   - **WASM 与 AI 模型 100% 本地自托管**，配合浏览器 Cache API 磁盘持久化缓存与大厅静默预热，二次开启摄像头几乎秒开。
 
-- **单人 / 双人分屏同台竞技**
+- **单人 / 双人分屏同台竞技 + 不限时无尽模式（`∞`）**
   - **单摄像头自动双人分区追踪**（`numPoses: 2`，左半屏 P1 vs 右半屏 P2）。
+  - 支持 **60秒 / 90秒 / 120秒** 限时挑战与 **不限时（`∞`）无尽模式**（天色昼夜循环、随时点击「结束结算」查看完整战绩）。
   - 双方共享相同随机种子，迎击完全一致的墙面招式序列，顶部实时播报领先分差，局末展示双人冠亚军颁奖台。
 
 - **5 款内置特色人物 + 自定义 `.glb` 角色工坊**

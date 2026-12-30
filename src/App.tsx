@@ -3,7 +3,9 @@ import {
   Award,
   Box,
   Camera,
+  Flag,
   Flame,
+  Infinity as InfinityIcon,
   Keyboard,
   Music,
   Pause,
@@ -469,6 +471,12 @@ export default function App() {
     setPhase('lobby');
   }, [stopCamera]);
 
+  const finishEndlessNow = useCallback(() => {
+    p1GameRef.current?.finishNow();
+    p2GameRef.current?.finishNow();
+    setPhase('ended');
+  }, []);
+
   // Keyboard controls for 1P and 2P play + Pause toggle
   useEffect(() => {
     const keys = new Set<string>();
@@ -563,7 +571,9 @@ export default function App() {
   };
 
   const isDual = playerCount === 2;
+  const isEndless = duration === 0;
   const remainingSec = Math.max(0, p1Stats.duration - p1Stats.elapsed);
+  const elapsedSec = Math.floor(p1Stats.elapsed);
   const scoreDiff = p1Stats.score - p2Stats.score;
 
   return (
@@ -572,7 +582,18 @@ export default function App() {
       <div className={`w-full h-full grid ${isDual ? 'grid-cols-2' : 'grid-cols-1'}`}>
         <div className="relative w-full h-full overflow-hidden">
           <div ref={p1ContainerRef} className="w-full h-full" />
-          {phase === 'running' && (
+          {phase === 'running' && isEndless && (
+          <button
+            type="button"
+            onClick={finishEndlessNow}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/85 hover:bg-amber-400 border border-amber-200/70 text-slate-950 text-xs font-extrabold shadow-lg transition cursor-pointer"
+            title="结束无尽挑战并查看战绩"
+          >
+            <Flag className="w-3.5 h-3.5" />
+            <span>结束结算</span>
+          </button>
+        )}
+        {phase === 'running' && (
             <PlayerHudOverlay
               playerId={1}
               dual={isDual}
@@ -585,7 +606,18 @@ export default function App() {
         {isDual && (
           <div className="relative w-full h-full overflow-hidden border-l-2 border-amber-400/60">
             <div ref={p2ContainerRef} className="w-full h-full" />
-            {phase === 'running' && (
+            {phase === 'running' && isEndless && (
+          <button
+            type="button"
+            onClick={finishEndlessNow}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/85 hover:bg-amber-400 border border-amber-200/70 text-slate-950 text-xs font-extrabold shadow-lg transition cursor-pointer"
+            title="结束无尽挑战并查看战绩"
+          >
+            <Flag className="w-3.5 h-3.5" />
+            <span>结束结算</span>
+          </button>
+        )}
+        {phase === 'running' && (
               <PlayerHudOverlay
                 playerId={2}
                 dual={isDual}
@@ -609,6 +641,17 @@ export default function App() {
             <Music className="w-3.5 h-3.5 text-amber-300" />
             <span className="hidden sm:inline">{BGM_TRACKS[bgmIndex]?.title}</span>
             <SkipForward className="w-3.5 h-3.5 text-amber-200/80" />
+          </button>
+        )}
+        {phase === 'running' && isEndless && (
+          <button
+            type="button"
+            onClick={finishEndlessNow}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/85 hover:bg-amber-400 border border-amber-200/70 text-slate-950 text-xs font-extrabold shadow-lg transition cursor-pointer"
+            title="结束无尽挑战并查看战绩"
+          >
+            <Flag className="w-3.5 h-3.5" />
+            <span>结束结算</span>
           </button>
         )}
         {phase === 'running' && (
@@ -653,11 +696,22 @@ export default function App() {
             </span>
             <span className="w-px h-3.5 bg-amber-300/30" />
             <span
-              className={`text-base font-black font-mono tabular-nums ${
-                remainingSec <= 12 ? 'text-rose-400 animate-pulse' : 'text-white'
+              className={`inline-flex items-center gap-1 text-base font-black font-mono tabular-nums ${
+                !isEndless && remainingSec <= 12
+                  ? 'text-rose-400 animate-pulse'
+                  : isEndless
+                    ? 'text-emerald-300'
+                    : 'text-white'
               }`}
             >
-              {formatTime(remainingSec)}
+              {isEndless ? (
+                <>
+                  <InfinityIcon className="w-4 h-4 text-amber-300" />
+                  {formatTime(elapsedSec)}
+                </>
+              ) : (
+                formatTime(remainingSec)
+              )}
             </span>
           </div>
 
@@ -724,20 +778,20 @@ export default function App() {
                 </button>
               </div>
 
-              {/* Duration pills */}
-              <div className="inline-flex items-center gap-1.5 p-1 rounded-2xl bg-slate-900/90 border border-white/10">
-                {[60, 90, 120].map((sec) => (
+              {/* Duration pills (60s / 90s / 120s / Unlimited) */}
+              <div className="inline-flex items-center gap-1 p-1 rounded-2xl bg-slate-900/90 border border-white/10">
+                {[60, 90, 120, 0].map((sec) => (
                   <button
                     key={sec}
                     type="button"
                     onClick={() => setDuration(sec)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    className={`px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
                       duration === sec
                         ? 'bg-amber-400 text-slate-950 shadow'
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    {sec}秒
+                    {sec === 0 ? '不限时 ∞' : `${sec}秒`}
                   </button>
                 ))}
               </div>
@@ -833,6 +887,16 @@ export default function App() {
                 <Play className="w-4 h-4" />
                 继续挑战
               </button>
+              {isEndless && (
+                <button
+                  type="button"
+                  onClick={finishEndlessNow}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-emerald-600/90 hover:bg-emerald-500 text-white font-bold text-sm cursor-pointer"
+                >
+                  <Flag className="w-4 h-4" />
+                  结束并查看战绩
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => beginCountdown()}

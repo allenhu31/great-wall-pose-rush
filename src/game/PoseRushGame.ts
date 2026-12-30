@@ -516,6 +516,14 @@ export class PoseRushGame {
     this.duration = seconds;
   }
 
+  /** Cleanly finish an Unlimited/Endless session and emit final stats for the scoreboard! */
+  finishNow(): GameStats {
+    this.phase = 'ended';
+    const finalStats = this.buildStats();
+    this.callbacks.onStats(finalStats);
+    return finalStats;
+  }
+
   setInput(next: PlayerBodyInput): void {
     this.input = next;
   }
@@ -561,7 +569,7 @@ export class PoseRushGame {
     this.marchClean = true;
 
     this.nextIdeaTime = isDemo ? 7.5 : 10.5;
-    this.nextMarchTime = this.duration > 80 ? 48 : this.duration * 0.56;
+    this.nextMarchTime = this.duration === 0 ? 45 : this.duration > 80 ? 48 : this.duration * 0.56;
     this.ideaQueue = [];
     this.poseBags = [[], [], [], []];
     this.lastPoseId = '';
@@ -645,7 +653,8 @@ export class PoseRushGame {
     const prev = this.walls[this.walls.length - 1];
     const startTau = Math.max(prev?.due ?? this.tau, this.tau);
     const startDist = prev && prev.due >= this.tau ? prev.at : this.metres;
-    const progress = this.duration > 0 ? Math.min(1, this.elapsed / this.duration) : 0.4;
+    const progress =
+      this.duration > 0 ? Math.min(1, this.elapsed / this.duration) : Math.min(1, this.elapsed / 180);
     const pace = THREE.MathUtils.lerp(8.8, 11.6, progress);
     const swing = THREE.MathUtils.clamp((gapSec - 0.8) * 0.4, 0.12, 0.72);
     const targetDist = startDist + (gapSec * pace) / (1 + swing);
@@ -691,8 +700,23 @@ export class PoseRushGame {
     const last = this.walls[this.walls.length - 1];
     const queuedSec = Math.max(0, (last?.due ?? this.tau) - this.tau);
     const futureTime = this.elapsed + queuedSec;
-    const progress = isRunning && this.duration > 0 ? Math.min(1, futureTime / this.duration) : 0.35;
-    const tier = progress < 0.34 ? 0 : progress < 0.68 ? 1 : 2;
+    const progress = isRunning
+      ? this.duration > 0
+        ? Math.min(1, futureTime / this.duration)
+        : Math.min(1, futureTime / 180)
+      : 0.35;
+    const tier =
+      this.duration > 0
+        ? progress < 0.34
+          ? 0
+          : progress < 0.68
+            ? 1
+            : 2
+        : futureTime < 35
+          ? 0
+          : futureTime < 80
+            ? 1
+            : 2;
     const timeLeft = isRunning && this.duration > 0 ? this.duration - futureTime - 4.6 : 99;
     const baseGap = THREE.MathUtils.lerp(3.5, 2.55, progress);
     const gap = THREE.MathUtils.clamp(timeLeft, Math.max(0.8 * baseGap, 2.0), baseGap);
@@ -839,13 +863,20 @@ export class PoseRushGame {
 
     if (isRunning) {
       this.elapsed += dt;
-      // 3-stage sky mood progression: Dawn -> Sunset -> Starlight Lantern Festival!
+      // 3-stage sky mood progression: Dawn -> Sunset -> Starlight Lantern Festival (cycles smoothly in Endless mode!)
       const prog = this.duration > 0 ? Math.min(1, this.elapsed / this.duration) : (this.elapsed % 120) / 120;
       const nextTier = prog < 0.34 ? 0 : prog < 0.68 ? 1 : 2;
-      if (nextTier > this.tierLevel) {
+      if (this.duration > 0 ? nextTier > this.tierLevel : nextTier !== this.tierLevel) {
         this.tierLevel = nextTier;
-        this.arena.transitionMood(nextTier === 1 ? MOODS.sunset : MOODS.lantern, 3.2);
-        this.emitCallout(nextTier === 1 ? '落日雄关 · 难度升级！' : '星空灯会 · 终极挑战！', 'gold');
+        const mood = nextTier === 0 ? MOODS.dawn : nextTier === 1 ? MOODS.sunset : MOODS.lantern;
+        this.arena.transitionMood(mood, 3.2);
+        const calloutText =
+          nextTier === 0
+            ? '晨曦重现 · 无尽征程！'
+            : nextTier === 1
+              ? '落日雄关 · 难度升级！'
+              : '星空灯会 · 终极挑战！';
+        this.emitCallout(calloutText, 'gold');
       }
 
       // Send Golden Dragon Finale Wall near end of timed match
@@ -1651,7 +1682,8 @@ export class PoseRushGame {
   private pushStats(force: boolean): void {
     if (!force && this.phase !== 'running' && this.phase !== 'ended') return;
     const s = this.buildStats();
-    const key = `${s.score}|${Math.ceil(s.duration - s.elapsed)}|${s.currentPoseName}|${Math.round(s.holdProgress * 20)}|${s.verdict.body ? 1 : 0}${s.verdict.arms[0] ? 1 : 0}${s.verdict.arms[1] ? 1 : 0}|${s.callout?.id ?? 0}|${s.stageLabel}`;
+    const timeTick = s.duration > 0 ? Math.ceil(s.duration - s.elapsed) : Math.floor(s.elapsed);
+    const key = `${s.score}|${timeTick}|${s.currentPoseName}|${Math.round(s.holdProgress * 20)}|${s.verdict.body ? 1 : 0}${s.verdict.arms[0] ? 1 : 0}${s.verdict.arms[1] ? 1 : 0}|${s.callout?.id ?? 0}|${s.stageLabel}`;
     if (!force && key === this.lastSentStatsKey) return;
     this.lastSentStatsKey = key;
     this.callbacks.onStats(s);
