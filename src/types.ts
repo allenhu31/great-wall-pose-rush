@@ -1,0 +1,193 @@
+export type PlayerCount = 1 | 2;
+
+export type ControlMode = 'camera' | 'keyboard';
+
+export type GamePhase =
+  | 'lobby'
+  | 'calibrating'
+  | 'countdown'
+  | 'running'
+  | 'paused'
+  | 'ended';
+
+export type FramingAdvice =
+  | null
+  | 'head'
+  | 'back'
+  | 'closer'
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'hands'
+  | 'lower';
+
+export type WallSkin =
+  | 'redGold'
+  | 'bluePorcelain'
+  | 'jadeBamboo'
+  | 'sunsetSilk'
+  | 'imperialGate'
+  | 'greatWallBrick'
+  | 'festivalBand'
+  | 'goldDragon';
+
+export type LegPose =
+  | 'stand'
+  | 'wide'
+  | 'sumo'
+  | 'together'
+  | 'tuck'
+  | 'star'
+  | 'tree'
+  | 'kick'
+  | 'lunge';
+
+export type ArmPoseKey =
+  | 'up'
+  | 'high'
+  | 'out'
+  | 'low'
+  | 'down'
+  | 'flex'
+  | 'hang'
+  | 'wave'
+  | 'ears'
+  | 'prayer'
+  | 'rocket'
+  | 'dab'
+  | 'dabShort'
+  | 'guard'
+  | 'chin'
+  | 'flipper'
+  | 'over'
+  | 'crown';
+
+export type ArmSpec = ArmPoseKey | ArmPoseKey[];
+
+export interface PoseDef {
+  id: string;
+  name: string;
+  enName: string;
+  arms: [ArmSpec, ArmSpec] | null;
+  legs?: LegPose;
+  duck?: number;
+  lean?: number;
+  jump?: boolean;
+  mirror?: boolean;
+  flip?: boolean;
+  skin: WallSkin;
+}
+
+export type Vec2Tuple = [number, number];
+
+export interface StickFigure {
+  head: Vec2Tuple;
+  s: [Vec2Tuple, Vec2Tuple]; // shoulders [left, right]
+  e: [Vec2Tuple, Vec2Tuple]; // elbows [left, right]
+  w: [Vec2Tuple, Vec2Tuple]; // wrists [left, right]
+  h: [Vec2Tuple, Vec2Tuple]; // hips [left, right]
+  k: [Vec2Tuple, Vec2Tuple]; // knees [left, right]
+  f: [Vec2Tuple, Vec2Tuple]; // feet [left, right]
+}
+
+export interface JointPoint {
+  x: number;
+  y: number;
+  seen: boolean;
+}
+
+export interface PlayerBodyInput {
+  camera: boolean;
+  lean: number;
+  duck: number;
+  holdLow: boolean;
+  /** Keyboard/debug helper: strike current target pose automatically */
+  autoStrike: boolean;
+  /** Keyboard/debug helper: trigger jump */
+  keyJump: boolean;
+  /** Keyboard/debug helper: reach hands up/side to catch kite stars */
+  keyCatch: boolean;
+  joints: {
+    head: JointPoint;
+    shoulders: [JointPoint, JointPoint];
+    elbows: [JointPoint, JointPoint];
+    wrists: [JointPoint, JointPoint];
+  };
+}
+
+export interface PoseVerdict {
+  body: boolean;
+  arms: [boolean, boolean];
+  all: boolean;
+}
+
+export interface NormalizedLandmark {
+  x: number;
+  y: number;
+  z: number;
+  visibility?: number;
+}
+
+export interface PlayerPoseStatus {
+  calibrated: boolean;
+  calibrationProgress: number;
+  advice: FramingAdvice;
+  matched: boolean;
+}
+
+export interface PoseTelemetry {
+  p1: PlayerPoseStatus;
+  p2: PlayerPoseStatus;
+  pauseHoldProgress: number;
+  fps: number;
+  latencyMs: number;
+  backend: 'direct-gpu' | 'worker-gpu' | 'worker-cpu' | 'none';
+}
+
+export interface CalloutEvent {
+  id: number;
+  text: string;
+  tone: 'gold' | 'green' | 'sky' | 'rose';
+}
+
+export interface GameStats {
+  score: number;
+  wallsCleared: number;
+  wallsTotal: number;
+  perfects: number;
+  perfectStreak: number;
+  starsCaught: number;
+  combo: number;
+  maxCombo: number;
+  hits: number;
+  calories: number;
+  elapsed: number;
+  duration: number;
+  stageLabel: string;
+  currentPoseName: string;
+  currentPoseEn: string;
+  holdProgress: number; // 0..1
+  verdict: PoseVerdict;
+  callout: CalloutEvent | null;
+}
+
+export type CharacterPresetId =
+  | 'classic'
+  | 'terracotta'
+  | 'wukong'
+  | 'ultraman'
+  | 'ironman'
+  | 'michelle'
+  | 'soldier';
+
+export interface CharacterInfo {
+  id: string;
+  presetId?: CharacterPresetId;
+  name: string;
+  isCustomGltf: boolean;
+  hasHumanoidRig: boolean;
+  detectedBones: string[];
+  facingOffsetY: number;
+  scaleMultiplier: number;
+}

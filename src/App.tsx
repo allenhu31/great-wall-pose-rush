@@ -1,0 +1,1112 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Award,
+  Box,
+  Camera,
+  Flame,
+  Keyboard,
+  Music,
+  Pause,
+  Play,
+  RotateCcw,
+  SkipForward,
+  Sparkles,
+  Trophy,
+  User,
+  Users,
+  Volume2,
+  VolumeX,
+  Zap,
+} from 'lucide-react';
+import { CameraOverlay } from './components/CameraOverlay';
+import { CharacterModal } from './components/CharacterModal';
+import { BGM_TRACKS, GreatWallBgmPlayer } from './game/audio';
+import { PoseRushGame } from './game/PoseRushGame';
+import {
+  PauseHoldDetector,
+  PoseFramingAdvisor,
+  UpperBodyPoseExtractor,
+  assignTwoPlayerPoses,
+  createEmptyBodyInput,
+  drawPoseOverlay,
+} from './pose/poseInput';
+import { PoseTracker } from './pose/poseTracker';
+import type {
+  CharacterInfo,
+  CharacterPresetId,
+  ControlMode,
+  GamePhase,
+  GameStats,
+  NormalizedLandmark,
+  PlayerBodyInput,
+  PlayerCount,
+  PoseTelemetry,
+} from './types';
+
+const INITIAL_STATS: GameStats = {
+  score: 0,
+  wallsCleared: 0,
+  wallsTotal: 0,
+  perfects: 0,
+  perfectStreak: 0,
+  starsCaught: 0,
+  combo: 0,
+  maxCombo: 0,
+  hits: 0,
+  calories: 0,
+  elapsed: 0,
+  duration: 90,
+  stageLabel: '长城晨光 · DAWN',
+  currentPoseName: '准备接招',
+  currentPoseEn: 'GET READY',
+  holdProgress: 0,
+  verdict: { body: false, arms: [false, false], all: false },
+  callout: null,
+};
+
+const INITIAL_TELEMETRY: PoseTelemetry = {
+  p1: { calibrated: false, calibrationProgress: 0, advice: 'head', matched: false },
+  p2: { calibrated: false, calibrationProgress: 0, advice: 'head', matched: false },
+  pauseHoldProgress: 0,
+  fps: 0,
+  latencyMs: 0,
+  backend: 'none',
+};
+
+const DEFAULT_CHAR = (playerId: 1 | 2): CharacterInfo => ({
+  id: `hero-classic-p${playerId}`,
+  presetId: 'classic',
+  name: playerId === 1 ? '原版体感健将 (P1)' : '原版体感健将 (P2)',
+  isCustomGltf: false,
+  hasHumanoidRig: true,
+  detectedBones: ['Head', 'Torso', 'LeftArm', 'LeftForeArm', 'RightArm', 'RightForeArm', 'Legs'],
+  facingOffsetY: 0,
+  scaleMultiplier: 1,
+});
+
+function formatTime(sec: number): string {
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r.toString().padStart(2, '0')}`;
+}
+
+export default function App() {
+  const p1ContainerRef = useRef<HTMLDivElement | null>(null);
+  const p2ContainerRef = useRef<HTMLDivElement | null>(null);
+  const p1GameRef = useRef<PoseRushGame | null>(null);
+  const p2GameRef = useRef<PoseRushGame | null>(null);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const trackerRef = useRef<PoseTracker | null>(null);
+  const bgmRef = useRef<GreatWallBgmPlayer | null>(null);
+
+  const p1ExtractorRef = useRef(new UpperBodyPoseExtractor());
+  const p2ExtractorRef = useRef(new UpperBodyPoseExtractor());
+  const p1AdvisorRef = useRef(new PoseFramingAdvisor('full'));
+  const p2AdvisorRef = useRef(new PoseFramingAdvisor('right'));
+  const pauseDetectorRef = useRef(new PauseHoldDetector());
+
+  const p1InputRef = useRef<PlayerBodyInput>(createEmptyBodyInput());
+  const p2InputRef = useRef<PlayerBodyInput>(createEmptyBodyInput());
+  const latestPosesRef = useRef<[NormalizedLandmark[] | null, NormalizedLandmark[] | null]>([null, null]);
+
+  const [playerCount, setPlayerCount] = useState<PlayerCount>(1);
+  const [duration, setDuration] = useState<number>(90);
+  const [phase, setPhase] = useState<GamePhase>('lobby');
+  const [controlMode, setControlMode] = useState<ControlMode>('camera');
+  const [countdownNum, setCountdownNum] = useState<number>(3);
+  const [muted, setMuted] = useState(false);
+  const [turboMode, setTurboMode] = useState<boolean>(() => {
+    if (typeof navigator === 'undefined') return false;
+    return /macintosh|mac os x/i.test(navigator.userAgent);
+  });
+  const [bgmIndex, setBgmIndex] = useState<number>(0);
+
+  const [p1Stats, setP1Stats] = useState<GameStats>(INITIAL_STATS);
+  const [p2Stats, setP2Stats] = useState<GameStats>(INITIAL_STATS);
+  const [p1Char, setP1Char] = useState<CharacterInfo>(() => DEFAULT_CHAR(1));
+  const [p2Char, setP2Char] = useState<CharacterInfo>(() => DEFAULT_CHAR(2));
+  const [charModalOpen, setCharModalOpen] = useState(false);
+
+  const [telemetry, setTelemetry] = useState<PoseTelemetry>(INITIAL_TELEMETRY);
+  const [cameraReady, setCameraReady] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+
+  // Refs for fresh state inside callbacks/RAF
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  const playerCountRef = useRef(playerCount);
+  playerCountRef.current = playerCount;
+  const controlModeRef = useRef(controlMode);
+  controlModeRef.current = controlMode;
+  const p1VerdictAllRef = useRef(false);
+  const p2VerdictAllRef = useRef(false);
+  const lastTelemetryPushRef = useRef(0);
+  const lastOverlayDrawRef = useRef(0);
+  const endedFlagsRef = useRef<[boolean, boolean]>([false, false]);
+
+  const syncAllAudioMute = useCallback((nextMuted: boolean) => {
+    p1GameRef.current?.audio.setMuted(nextMuted);
+    p2GameRef.current?.audio.setMuted(true); // P2 stays muted so audio doesn't double-echo in 2P!
+    bgmRef.current?.setMuted(nextMuted);
+  }, []);
+
+  // Initialize shared randomized-start round-robin BGM player
+  useEffect(() => {
+    const bgm = new GreatWallBgmPlayer((idx) => setBgmIndex(idx));
+    bgmRef.current = bgm;
+    setBgmIndex(bgm.getCurrentIndex());
+    return () => {
+      bgm.dispose();
+      bgmRef.current = null;
+    };
+  }, []);
+
+  // Mount P1 Game once
+  useEffect(() => {
+    const el = p1ContainerRef.current;
+    if (!el) return;
+    const game = new PoseRushGame(
+      el,
+      {
+        onStats: (s) => {
+          p1VerdictAllRef.current = s.verdict.all;
+          setP1Stats(s);
+        },
+        onCharacterChange: (info) => setP1Char(info),
+        onRoundEnd: (s) => {
+          setP1Stats(s);
+          endedFlagsRef.current[0] = true;
+          if (playerCountRef.current === 1 || endedFlagsRef.current[1]) {
+            setPhase('ended');
+          }
+        },
+      },
+      { playerId: 1, maxPixelRatio: 1.4 },
+    );
+    p1GameRef.current = game;
+    return () => {
+      game.dispose();
+      p1GameRef.current = null;
+    };
+  }, []);
+
+  // Dynamically mount/unmount P2 Game when playerCount === 2
+  useEffect(() => {
+    if (playerCount !== 2) {
+      p2GameRef.current?.dispose();
+      p2GameRef.current = null;
+      return;
+    }
+    const el = p2ContainerRef.current;
+    if (!el) return;
+    const game = new PoseRushGame(
+      el,
+      {
+        onStats: (s) => {
+          p2VerdictAllRef.current = s.verdict.all;
+          setP2Stats(s);
+        },
+        onCharacterChange: (info) => setP2Char(info),
+        onRoundEnd: (s) => {
+          setP2Stats(s);
+          endedFlagsRef.current[1] = true;
+          if (endedFlagsRef.current[0]) {
+            setPhase('ended');
+          }
+        },
+      },
+      { playerId: 2, maxPixelRatio: 1.25 },
+    );
+    game.audio.setMuted(true); // P1 carries shared soundtrack & cues
+    game.setDuration(duration);
+    p2GameRef.current = game;
+    return () => {
+      game.dispose();
+      p2GameRef.current = null;
+    };
+  }, [playerCount, duration]);
+
+  // Sync turbo performance mode into active game instances
+  useEffect(() => {
+    p1GameRef.current?.setPerformanceMode(turboMode);
+    p2GameRef.current?.setPerformanceMode(turboMode);
+  }, [turboMode, playerCount]);
+
+  // Silently pre-warm MediaPipe WASM + AI model in background 1.2s after opening Lobby
+  // so clicking "开启摄像头" opens near-instantly!
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (!trackerRef.current) {
+        trackerRef.current = new PoseTracker();
+      }
+      trackerRef.current.initWorker().catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Keep game durations & mute synced
+  useEffect(() => {
+    p1GameRef.current?.setDuration(duration);
+    p2GameRef.current?.setDuration(duration);
+  }, [duration]);
+
+  useEffect(() => {
+    syncAllAudioMute(muted);
+  }, [muted, syncAllAudioMute]);
+
+  // Sync phase into active game instances & BGM playback state
+  useEffect(() => {
+    p1GameRef.current?.setPhase(phase);
+    p2GameRef.current?.setPhase(phase);
+    const bgm = bgmRef.current;
+    if (!bgm) return;
+    if (phase === 'paused') {
+      bgm.pause();
+    } else if (phase === 'running') {
+      bgm.setDucked(false);
+      bgm.resume();
+    } else if (phase === 'ended') {
+      bgm.setDucked(true);
+    } else if (phase === 'lobby') {
+      bgm.stop();
+    }
+  }, [phase]);
+
+  // Stop webcam on unmount
+  useEffect(() => {
+    return () => {
+      trackerRef.current?.dispose();
+      trackerRef.current = null;
+    };
+  }, []);
+
+  const stopCamera = useCallback(() => {
+    trackerRef.current?.stop();
+    setCameraReady(false);
+    setCameraError(null);
+    latestPosesRef.current = [null, null];
+  }, []);
+
+  const beginCountdown = useCallback(() => {
+    const seed = Math.floor(Math.random() * 0x7fffffff) + 1;
+    endedFlagsRef.current = [false, false];
+    p1GameRef.current?.setSeed(seed);
+    p2GameRef.current?.setSeed(seed);
+    p1GameRef.current?.setDuration(duration);
+    p2GameRef.current?.setDuration(duration);
+    p1GameRef.current?.audio.unlock();
+    bgmRef.current?.startRandomRound();
+    pauseDetectorRef.current.reset();
+    setCountdownNum(3);
+    setPhase('countdown');
+  }, [duration]);
+
+  // Countdown timer effect
+  useEffect(() => {
+    if (phase !== 'countdown') return;
+    p1GameRef.current?.audio.playCountdown(false);
+    const t1 = window.setTimeout(() => {
+      setCountdownNum(2);
+      p1GameRef.current?.audio.playCountdown(false);
+    }, 850);
+    const t2 = window.setTimeout(() => {
+      setCountdownNum(1);
+      p1GameRef.current?.audio.playCountdown(false);
+    }, 1700);
+    const t3 = window.setTimeout(() => {
+      p1GameRef.current?.audio.playCountdown(true);
+      setPhase('running');
+    }, 2550);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      window.clearTimeout(t3);
+    };
+  }, [phase]);
+
+  const startWithCamera = useCallback(async () => {
+    setControlMode('camera');
+    setCameraError(null);
+    setCameraReady(false);
+    p1ExtractorRef.current.reset();
+    p2ExtractorRef.current.reset();
+    p1AdvisorRef.current.setZone(playerCount === 2 ? 'left' : 'full');
+    p1AdvisorRef.current.reset();
+    p2AdvisorRef.current.setZone('right');
+    p2AdvisorRef.current.reset();
+    pauseDetectorRef.current.reset();
+    setTelemetry(INITIAL_TELEMETRY);
+
+    p1GameRef.current?.audio.unlock();
+    bgmRef.current?.unlock();
+    setPhase('calibrating');
+
+    // Wait one tick so CameraOverlay mounts its <video>
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    const video = videoRef.current;
+    if (!video) return;
+
+    if (!trackerRef.current) {
+      trackerRef.current = new PoseTracker();
+    }
+
+    try {
+      await trackerRef.current.startCamera(video, playerCount, (poses, nowMs) => {
+        const aspect = video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
+        const isDual = playerCountRef.current === 2;
+        const [p1Lm, p2Lm] = isDual ? assignTwoPlayerPoses(poses) : [poses[0] ?? null, null];
+        latestPosesRef.current = [p1Lm, p2Lm];
+
+        const curPhase = phaseRef.current;
+        const p1Adv = p1AdvisorRef.current.update(p1Lm, aspect, nowMs);
+        const p2Adv = isDual ? p2AdvisorRef.current.update(p2Lm, aspect, nowMs) : null;
+
+        let p1Prog = p1ExtractorRef.current.calibrated ? 1 : 0;
+        let p2Prog = p2ExtractorRef.current.calibrated ? 1 : 0;
+
+        if (curPhase === 'calibrating') {
+          p1Prog = p1ExtractorRef.current.calibrate(p1Lm, aspect, p1Adv === null);
+          p2Prog = isDual ? p2ExtractorRef.current.calibrate(p2Lm, aspect, p2Adv === null) : 1;
+
+          const ready = isDual
+            ? p1ExtractorRef.current.calibrated && p2ExtractorRef.current.calibrated
+            : p1ExtractorRef.current.calibrated;
+          if (ready) {
+            beginCountdown();
+          }
+        } else if (curPhase === 'running' || curPhase === 'countdown') {
+          p1ExtractorRef.current.update(p1Lm, p1InputRef.current, aspect, nowMs);
+          p1GameRef.current?.setInput(p1InputRef.current);
+          if (isDual) {
+            p2ExtractorRef.current.update(p2Lm, p2InputRef.current, aspect, nowMs);
+            p2GameRef.current?.setInput(p2InputRef.current);
+          }
+        }
+
+        const pauseProg = pauseDetectorRef.current.update(
+          p1Lm,
+          nowMs,
+          curPhase === 'running' && controlModeRef.current === 'camera',
+        );
+        if (pauseProg >= 1 && curPhase === 'running') {
+          pauseDetectorRef.current.reset();
+          setPhase('paused');
+        }
+
+        if (canvasRef.current) {
+          // Full rate during calibration, throttled ~12fps during play to keep main thread silky smooth
+          const drawGap = curPhase === 'calibrating' ? 30 : 85;
+          if (nowMs - lastOverlayDrawRef.current >= drawGap) {
+            lastOverlayDrawRef.current = nowMs;
+            drawPoseOverlay(
+              canvasRef.current,
+              video,
+              p1Lm,
+              curPhase === 'calibrating',
+              p1Adv === null,
+              isDual,
+              p2Lm,
+              p2Adv === null,
+            );
+          }
+        }
+
+        const telemetryGap = curPhase === 'calibrating' ? 110 : 320;
+        if (nowMs - lastTelemetryPushRef.current > telemetryGap) {
+          lastTelemetryPushRef.current = nowMs;
+          const tr = trackerRef.current;
+          setTelemetry({
+            p1: {
+              calibrated: p1ExtractorRef.current.calibrated,
+              calibrationProgress: p1Prog,
+              advice: p1Adv,
+              matched: p1VerdictAllRef.current,
+            },
+            p2: {
+              calibrated: p2ExtractorRef.current.calibrated,
+              calibrationProgress: p2Prog,
+              advice: p2Adv,
+              matched: p2VerdictAllRef.current,
+            },
+            pauseHoldProgress: pauseProg,
+            fps: tr?.fps ?? 0,
+            latencyMs: tr?.latencyMs ?? 0,
+            backend: tr?.backend ?? 'none',
+          });
+        }
+      });
+      setCameraReady(true);
+    } catch (err) {
+      setCameraError(err instanceof Error ? err.message : '无法打开摄像头，请检查权限设置。');
+    }
+  }, [playerCount, beginCountdown]);
+
+  const handleForceStart = useCallback(() => {
+    const video = videoRef.current;
+    const aspect = video && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
+    const [p1Lm, p2Lm] = latestPosesRef.current;
+    p1ExtractorRef.current.forceCalibrate(p1Lm, aspect);
+    if (playerCount === 2) p2ExtractorRef.current.forceCalibrate(p2Lm, aspect);
+    beginCountdown();
+  }, [playerCount, beginCountdown]);
+
+  const startWithKeyboard = useCallback(() => {
+    stopCamera();
+    bgmRef.current?.unlock();
+    setControlMode('keyboard');
+    p1InputRef.current = createEmptyBodyInput();
+    p2InputRef.current = createEmptyBodyInput();
+    p1GameRef.current?.setInput(p1InputRef.current);
+    p2GameRef.current?.setInput(p2InputRef.current);
+    beginCountdown();
+  }, [stopCamera, beginCountdown]);
+
+  const returnToLobby = useCallback(() => {
+    stopCamera();
+    setPhase('lobby');
+  }, [stopCamera]);
+
+  // Keyboard controls for 1P and 2P play + Pause toggle
+  useEffect(() => {
+    const keys = new Set<string>();
+
+    const applyKeys = () => {
+      if (controlModeRef.current !== 'keyboard') return;
+      const isDual = playerCountRef.current === 2;
+
+      const p1 = p1InputRef.current;
+      p1.camera = false;
+      p1.autoStrike = keys.has('Space');
+      p1.keyCatch = keys.has('Space');
+      p1.keyJump = isDual ? keys.has('KeyW') : keys.has('KeyW') || keys.has('ArrowUp');
+      const p1Left = isDual ? keys.has('KeyA') : keys.has('KeyA') || keys.has('ArrowLeft');
+      const p1Right = isDual ? keys.has('KeyD') : keys.has('KeyD') || keys.has('ArrowRight');
+      const p1Down = isDual ? keys.has('KeyS') : keys.has('KeyS') || keys.has('ArrowDown');
+      p1.lean = (p1Right ? 1 : 0) - (p1Left ? 1 : 0);
+      p1.duck = p1Down ? 0.6 : 0;
+      p1GameRef.current?.setInput({ ...p1 });
+
+      if (isDual) {
+        const p2 = p2InputRef.current;
+        p2.camera = false;
+        p2.autoStrike = keys.has('Enter') || keys.has('NumpadEnter') || keys.has('ShiftRight');
+        p2.keyCatch = p2.autoStrike;
+        p2.keyJump = keys.has('ArrowUp');
+        p2.lean = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
+        p2.duck = keys.has('ArrowDown') ? 0.6 : 0;
+        p2GameRef.current?.setInput({ ...p2 });
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (charModalOpen) return;
+      if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (phaseRef.current === 'running') {
+          setPhase('paused');
+          return;
+        }
+        if (phaseRef.current === 'paused') {
+          setPhase('running');
+          return;
+        }
+      }
+      if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        e.preventDefault();
+      }
+      keys.add(e.code);
+      applyKeys();
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      keys.delete(e.code);
+      applyKeys();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [charModalOpen]);
+
+  // Character Studio handlers
+  const handleSelectPreset = async (player: 1 | 2, presetId: CharacterPresetId) => {
+    const target = player === 1 ? p1GameRef.current : p2GameRef.current;
+    if (!target) return;
+    await target.loadPresetCharacter(presetId);
+  };
+
+  const handleUploadCharacter = async (player: 1 | 2, file: File) => {
+    const target = player === 1 ? p1GameRef.current : p2GameRef.current;
+    if (!target) return;
+    await target.loadCustomGltfFile(file);
+  };
+
+  const handleResetCharacter = async (player: 1 | 2) => {
+    const target = player === 1 ? p1GameRef.current : p2GameRef.current;
+    if (!target) return;
+    await target.resetDefaultAvatar();
+  };
+
+  const handleFacingChange = (player: 1 | 2, rad: number) => {
+    const target = player === 1 ? p1GameRef.current : p2GameRef.current;
+    target?.setAvatarFacing(rad);
+  };
+
+  const handleScaleChange = (player: 1 | 2, scale: number) => {
+    const target = player === 1 ? p1GameRef.current : p2GameRef.current;
+    target?.setAvatarScale(scale);
+  };
+
+  const isDual = playerCount === 2;
+  const remainingSec = Math.max(0, p1Stats.duration - p1Stats.elapsed);
+  const scoreDiff = p1Stats.score - p2Stats.score;
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-slate-950 select-none font-sans">
+      {/* 3D Great Wall Viewport(s) */}
+      <div className={`w-full h-full grid ${isDual ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        <div className="relative w-full h-full overflow-hidden">
+          <div ref={p1ContainerRef} className="w-full h-full" />
+          {phase === 'running' && (
+            <PlayerHudOverlay
+              playerId={1}
+              dual={isDual}
+              stats={p1Stats}
+              controlMode={controlMode}
+            />
+          )}
+        </div>
+
+        {isDual && (
+          <div className="relative w-full h-full overflow-hidden border-l-2 border-amber-400/60">
+            <div ref={p2ContainerRef} className="w-full h-full" />
+            {phase === 'running' && (
+              <PlayerHudOverlay
+                playerId={2}
+                dual={isDual}
+                stats={p2Stats}
+                controlMode={controlMode}
+              />
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Top-Right Global Utility Bar (Lobby / Running) */}
+      <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
+        {phase !== 'lobby' && (
+          <button
+            type="button"
+            onClick={() => bgmRef.current?.nextTrack()}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-amber-300/35 text-amber-100 text-xs font-bold shadow-lg transition cursor-pointer"
+            title="切换下一首背景音乐（两首轮询播放）"
+          >
+            <Music className="w-3.5 h-3.5 text-amber-300" />
+            <span className="hidden sm:inline">{BGM_TRACKS[bgmIndex]?.title}</span>
+            <SkipForward className="w-3.5 h-3.5 text-amber-200/80" />
+          </button>
+        )}
+        {phase === 'running' && (
+          <button
+            type="button"
+            onClick={() => setPhase('paused')}
+            className="p-2.5 rounded-xl bg-slate-950/80 hover:bg-slate-900 border border-amber-300/35 text-amber-100 shadow-lg transition cursor-pointer"
+            title="暂停 (P / Esc)"
+          >
+            <Pause className="w-4 h-4" />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setTurboMode((v) => !v)}
+          className={`flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-bold shadow-lg transition cursor-pointer ${
+            turboMode
+              ? 'bg-emerald-600/85 hover:bg-emerald-500 border-emerald-300/60 text-white'
+              : 'bg-slate-950/80 hover:bg-slate-900 border-amber-300/35 text-amber-100'
+          }`}
+          title="切换极速流畅模式（关闭阴影与地面倒影，老电脑稳 60 帧）"
+        >
+          <Zap className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">{turboMode ? '极速流畅' : '高画质'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMuted((m) => !m)}
+          className="p-2.5 rounded-xl bg-slate-950/65 hover:bg-slate-900/90 border border-amber-300/35 text-amber-100 backdrop-blur-md shadow-lg transition cursor-pointer"
+          title={muted ? '开启声音' : '静音'}
+        >
+          {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+        </button>
+      </div>
+
+      {/* Shared Top-Center Timer & Lead Pill (Running) */}
+      {phase === 'running' && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
+          <div className="flex items-center gap-3 px-4 py-1.5 rounded-full bg-slate-950/85 border border-amber-400/50 shadow-xl">
+            <span className="text-[11px] font-bold tracking-wider text-amber-300">
+              {p1Stats.stageLabel}
+            </span>
+            <span className="w-px h-3.5 bg-amber-300/30" />
+            <span
+              className={`text-base font-black font-mono tabular-nums ${
+                remainingSec <= 12 ? 'text-rose-400 animate-pulse' : 'text-white'
+              }`}
+            >
+              {formatTime(remainingSec)}
+            </span>
+          </div>
+
+          {isDual && (
+            <div className="px-3 py-0.5 rounded-full bg-slate-950/80 border border-white/15 text-[11px] font-extrabold text-amber-200 shadow">
+              {scoreDiff === 0
+                ? '势均力敌 · 平分秋色'
+                : scoreDiff > 0
+                  ? `P1 青玉领先 +${scoreDiff}`
+                  : `P2 朱红领先 +${Math.abs(scoreDiff)}`}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Lobby Overlay */}
+      {phase === 'lobby' && (
+        <div className="fixed inset-0 z-20 flex flex-col justify-between p-5 sm:p-8 pointer-events-none">
+          {/* Top Brand Banner */}
+          <div className="flex items-start justify-between">
+            <div className="pointer-events-auto rounded-3xl bg-slate-950/78 border border-amber-400/40 px-5 py-3.5 shadow-2xl">
+              <div className="flex items-center gap-2 text-amber-300 text-xs font-extrabold tracking-widest uppercase">
+                <Sparkles className="w-3.5 h-3.5" />
+                THE GREAT WALL EDITION · 体感穿墙健身
+              </div>
+              <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-300 to-red-400 drop-shadow">
+                长城穿墙秀
+              </h1>
+              <p className="text-xs text-amber-100/80 mt-0.5">
+                Great Wall Pose Rush · 实时 7 关节全身镜像 · 24 套中西合璧招式
+              </p>
+            </div>
+          </div>
+
+          {/* Bottom Control Deck */}
+          <div className="pointer-events-auto mx-auto w-full max-w-2xl rounded-3xl bg-slate-950/85 border border-amber-400/35 p-5 shadow-2xl space-y-4">
+            {/* Mode + Duration row */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* 1P / 2P Toggle */}
+              <div className="inline-flex p-1 rounded-2xl bg-slate-900/90 border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setPlayerCount(1)}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+                    playerCount === 1
+                      ? 'bg-gradient-to-r from-teal-500 to-emerald-600 text-white shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5" />
+                  单人闯关 (1P)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlayerCount(2)}
+                  className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-extrabold transition cursor-pointer ${
+                    playerCount === 2
+                      ? 'bg-gradient-to-r from-amber-500 to-red-600 text-white shadow'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5" />
+                  双人分屏竞赛 (2P)
+                </button>
+              </div>
+
+              {/* Duration pills */}
+              <div className="inline-flex items-center gap-1.5 p-1 rounded-2xl bg-slate-900/90 border border-white/10">
+                {[60, 90, 120].map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => setDuration(sec)}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      duration === sec
+                        ? 'bg-amber-400 text-slate-950 shadow'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {sec}秒
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Action buttons */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <button
+                type="button"
+                onClick={() => void startWithCamera()}
+                className="sm:col-span-2 flex items-center justify-center gap-2.5 py-3.5 px-5 rounded-2xl bg-gradient-to-r from-red-600 via-amber-500 to-yellow-500 hover:from-red-500 hover:via-amber-400 hover:to-yellow-400 text-slate-950 font-black text-base shadow-xl shadow-red-900/40 transition transform hover:scale-[1.01] cursor-pointer"
+              >
+                <Camera className="w-5 h-5" />
+                {isDual ? '开启单摄双人分屏竞赛' : '开启摄像头开始穿墙'}
+              </button>
+
+              <div className="grid grid-cols-2 sm:grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={startWithKeyboard}
+                  className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold transition cursor-pointer"
+                >
+                  <Keyboard className="w-4 h-4 text-teal-300" />
+                  键盘快速试玩
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCharModalOpen(true)}
+                  className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-amber-200 text-xs font-bold transition cursor-pointer"
+                >
+                  <Box className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span className="truncate">更换人物 · {p1Char.name.replace(/ \(P1\)$/, '')}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-300/85 pt-0.5">
+              <span>
+                {isDual
+                  ? '双人同墙公平种子 · 摄像头左右分站即可同台竞技'
+                  : '摆出墙面剪影即可蓄满黄金光环触发 PERFECT 加速穿墙'}
+              </span>
+              <span className="text-amber-300/90 font-medium">
+                {isDual
+                  ? '键盘: P1 [空格+WASD] · P2 [回车+方向键]'
+                  : '键盘: [空格] 摆招/抓福星 · [WASD/方向键] 跳/蹲/侧倾'}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Camera Overlay (Calibrating Modal + Compact PiP during play) */}
+      {controlMode === 'camera' && phase !== 'lobby' && phase !== 'ended' && (
+        <CameraOverlay
+          videoRef={videoRef}
+          canvasRef={canvasRef}
+          phase={phase}
+          playerCount={playerCount}
+          telemetry={telemetry}
+          cameraError={cameraError}
+          cameraReady={cameraReady}
+          onForceStart={handleForceStart}
+          onSwitchKeyboard={startWithKeyboard}
+          onCancel={returnToLobby}
+        />
+      )}
+
+      {/* Countdown Overlay */}
+      {phase === 'countdown' && (
+        <div className="fixed inset-0 z-30 flex flex-col items-center justify-center pointer-events-none">
+          <div className="text-8xl sm:text-9xl font-black text-amber-300 drop-shadow-[0_8px_30px_rgba(220,38,38,0.85)] animate-bounce">
+            {countdownNum}
+          </div>
+          <div className="mt-3 px-5 py-1.5 rounded-full bg-slate-950/75 border border-amber-400/45 text-amber-100 text-sm font-extrabold tracking-widest">
+            {isDual ? '双人同屏准备 · 迎击第一道长城墙!' : '长城烽火燃起 · 准备接招!'}
+          </div>
+        </div>
+      )}
+
+      {/* Pause Overlay */}
+      {phase === 'paused' && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4">
+          <div className="w-full max-w-sm rounded-3xl border border-amber-400/40 bg-slate-900/95 p-6 text-center space-y-5 shadow-2xl">
+            <h2 className="text-2xl font-black text-amber-200">游戏暂停</h2>
+            <p className="text-xs text-slate-300">稍作休整，准备继续挑战长城穿墙秀！</p>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setPhase('running')}
+                className="w-full flex items-center justify-center gap-2 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-red-600 text-white font-extrabold shadow-lg cursor-pointer"
+              >
+                <Play className="w-4 h-4" />
+                继续挑战
+              </button>
+              <button
+                type="button"
+                onClick={() => beginCountdown()}
+                className="w-full flex items-center justify-center gap-2 py-2.5 rounded-2xl bg-white/10 hover:bg-white/15 text-slate-100 font-bold text-sm cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                重新开局
+              </button>
+              <button
+                type="button"
+                onClick={returnToLobby}
+                className="w-full py-2.5 rounded-2xl bg-white/5 hover:bg-white/10 text-slate-300 font-semibold text-sm cursor-pointer"
+              >
+                返回大厅
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* End-of-Round Summary / 2P Winner Podium */}
+      {phase === 'ended' && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-4">
+          <div className="w-full max-w-2xl rounded-3xl border border-amber-400/45 bg-slate-900/95 shadow-2xl overflow-hidden text-slate-100">
+            <div className="px-6 py-5 bg-gradient-to-r from-red-900/80 via-amber-900/60 to-red-900/80 border-b border-amber-400/30 text-center">
+              <Trophy className="w-10 h-10 text-amber-300 mx-auto mb-1.5 drop-shadow" />
+              <h2 className="text-2xl sm:text-3xl font-black text-amber-200">
+                {!isDual
+                  ? '长城通关大捷！'
+                  : scoreDiff === 0
+                    ? '双雄并列 · 平分秋色！'
+                    : scoreDiff > 0
+                      ? 'P1 青玉侠客 勇夺桂冠！'
+                      : 'P2 朱红侠客 勇夺桂冠！'}
+              </h2>
+              <p className="text-xs text-amber-100/80 mt-1">
+                金龙盛典烟花绽放 · 本轮长城体感挑战成绩单
+              </p>
+            </div>
+
+            <div className="p-6 space-y-5">
+              {!isDual ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <StatTile label="总积分" value={`${p1Stats.score}`} accent="text-amber-300" />
+                  <StatTile
+                    label="成功穿墙"
+                    value={`${p1Stats.wallsCleared} / ${p1Stats.wallsTotal}`}
+                    accent="text-emerald-300"
+                  />
+                  <StatTile label="完美 PERFECT" value={`${p1Stats.perfects}`} accent="text-yellow-300" />
+                  <StatTile label="木鸢福星" value={`${p1Stats.starsCaught}`} accent="text-sky-300" />
+                  <StatTile label="最高连击" value={`${p1Stats.maxCombo}×`} accent="text-rose-300" />
+                  <StatTile
+                    label="估算消耗"
+                    value={`${p1Stats.calories.toFixed(1)} kcal`}
+                    accent="text-teal-300"
+                  />
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-4">
+                  <PlayerSummaryCard
+                    title="P1 青玉侠客"
+                    stats={p1Stats}
+                    winner={scoreDiff >= 0}
+                    accentClass="border-teal-400/50 bg-teal-950/35"
+                    titleClass="text-teal-300"
+                  />
+                  <PlayerSummaryCard
+                    title="P2 朱红侠客"
+                    stats={p2Stats}
+                    winner={scoreDiff <= 0}
+                    accentClass="border-amber-400/50 bg-rose-950/35"
+                    titleClass="text-amber-300"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => beginCountdown()}
+                  className="flex items-center gap-2 px-6 py-3 rounded-2xl bg-gradient-to-r from-amber-500 to-red-600 hover:from-amber-400 hover:to-red-500 text-white font-black shadow-lg transition cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  {isDual ? '再来一局双人赛' : '再来一局'}
+                </button>
+                <button
+                  type="button"
+                  onClick={returnToLobby}
+                  className="px-5 py-3 rounded-2xl bg-white/10 hover:bg-white/15 text-slate-200 font-bold transition cursor-pointer"
+                >
+                  返回大厅
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Character Studio Modal */}
+      <CharacterModal
+        open={charModalOpen}
+        playerCount={playerCount}
+        p1Info={p1Char}
+        p2Info={p2Char}
+        onClose={() => setCharModalOpen(false)}
+        onSelectPreset={handleSelectPreset}
+        onUploadFile={handleUploadCharacter}
+        onResetDefault={handleResetCharacter}
+        onFacingChange={handleFacingChange}
+        onScaleChange={handleScaleChange}
+      />
+    </div>
+  );
+}
+
+const PlayerHudOverlay: React.FC<{
+  playerId: 1 | 2;
+  dual: boolean;
+  stats: GameStats;
+  controlMode: ControlMode;
+}> = ({ playerId, dual, stats, controlMode }) => {
+  const isP1 = playerId === 1;
+  const badgeColor = isP1
+    ? 'border-teal-400/50 bg-teal-950/65 text-teal-200'
+    : 'border-rose-400/50 bg-rose-950/65 text-amber-200';
+
+  const toneClass =
+    stats.callout?.tone === 'gold'
+      ? 'from-amber-300 via-yellow-200 to-orange-400'
+      : stats.callout?.tone === 'green'
+        ? 'from-emerald-300 via-teal-200 to-green-400'
+        : stats.callout?.tone === 'sky'
+          ? 'from-sky-300 via-cyan-200 to-blue-400'
+          : 'from-rose-400 via-red-300 to-orange-400';
+
+  return (
+    <div className="absolute inset-0 pointer-events-none flex flex-col justify-between p-3 sm:p-4">
+      {/* Top Row: Score + Pose Target Pill */}
+      <div className={`flex items-start justify-between gap-2 ${dual ? 'mt-16' : 'mt-0'}`}>
+        <div
+          className={`rounded-2xl border px-3.5 py-2 shadow-lg ${badgeColor}`}
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] font-extrabold tracking-wide">
+              {isP1 ? (dual ? 'P1 青玉' : '长城积分') : 'P2 朱红'}
+            </span>
+            {stats.combo >= 2 && (
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-400/25 text-amber-200 text-[10px] font-black">
+                <Flame className="w-3 h-3" />
+                {stats.combo}连击
+              </span>
+            )}
+          </div>
+          <div className="text-2xl font-black text-white tabular-nums leading-tight">
+            {stats.score}
+          </div>
+          <div className="text-[10px] text-white/75 flex items-center gap-2">
+            <span>穿墙 {stats.wallsCleared}</span>
+            <span>完美 {stats.perfects}</span>
+            {stats.starsCaught > 0 && <span>福星 {stats.starsCaught}</span>}
+          </div>
+        </div>
+
+        {/* Pose Nameplate & Per-Limb Match Indicator */}
+        <div
+          className={`rounded-2xl bg-slate-950/82 border border-amber-300/40 px-3.5 py-2 shadow-xl ${
+            dual ? 'max-w-[200px]' : 'mx-auto mt-10 min-w-[230px]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-sm font-black text-amber-100 truncate">
+              {stats.currentPoseName}
+            </span>
+            <span className="text-[10px] font-bold text-amber-300/80 uppercase">
+              {stats.currentPoseEn}
+            </span>
+          </div>
+
+          {/* Early Hold Perfect progress bar */}
+          <div className="mt-1.5 h-2 w-full rounded-full bg-slate-800 overflow-hidden border border-white/10">
+            <div
+              className={`h-full transition-all duration-75 ${
+                stats.holdProgress >= 0.99
+                  ? 'bg-gradient-to-r from-yellow-300 to-amber-400'
+                  : 'bg-gradient-to-r from-emerald-400 to-teal-300'
+              }`}
+              style={{ width: `${Math.round(stats.holdProgress * 100)}%` }}
+            />
+          </div>
+
+          {/* Per-limb match dots */}
+          <div className="mt-1.5 flex items-center justify-between text-[10px] font-bold">
+            <LimbChip label="左臂" ok={stats.verdict.arms[0]} />
+            <LimbChip label="身姿" ok={stats.verdict.body} />
+            <LimbChip label="右臂" ok={stats.verdict.arms[1]} />
+          </div>
+        </div>
+
+        {!dual && <div className="w-24" />}
+      </div>
+
+      {/* Center Callout Banner */}
+      {stats.callout && (
+        <div key={stats.callout.id} className="mx-auto my-auto text-center animate-bounce">
+          <div
+            className={`text-2xl sm:text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r ${toneClass} drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)]`}
+          >
+            {stats.callout.text}
+          </div>
+        </div>
+      )}
+
+      {/* Keyboard Controls Hint at Bottom */}
+      {controlMode === 'keyboard' && (
+        <div className="mx-auto px-3 py-1 rounded-full bg-slate-950/65 border border-white/10 text-[11px] text-amber-100/85 font-semibold">
+          {dual
+            ? isP1
+              ? 'P1: 按住 [空格] 摆招/抓福星 · [W] 跳 · [A/D] 侧倾 · [S] 下蹲'
+              : 'P2: 按住 [回车] 摆招/抓福星 · [↑] 跳 · [←/→] 侧倾 · [↓] 下蹲'
+            : '按住 [空格] 自动摆出墙面招式/抓福星 · [W/↑] 跳 · [A/D] 侧倾 · [S/↓] 蹲'}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const LimbChip: React.FC<{ label: string; ok: boolean }> = ({ label, ok }) => (
+  <span
+    className={`px-1.5 py-0.5 rounded-md border transition ${
+      ok
+        ? 'bg-emerald-500/30 border-emerald-300/70 text-emerald-200'
+        : 'bg-white/5 border-white/10 text-slate-400'
+    }`}
+  >
+    {ok ? '✓ ' : ''}
+    {label}
+  </span>
+);
+
+const StatTile: React.FC<{ label: string; value: string; accent: string }> = ({
+  label,
+  value,
+  accent,
+}) => (
+  <div className="rounded-2xl bg-slate-950/75 border border-white/10 p-3.5 text-center">
+    <div className="text-[11px] text-slate-400 font-semibold">{label}</div>
+    <div className={`text-2xl font-black mt-1 tabular-nums ${accent}`}>{value}</div>
+  </div>
+);
+
+const PlayerSummaryCard: React.FC<{
+  title: string;
+  stats: GameStats;
+  winner: boolean;
+  accentClass: string;
+  titleClass: string;
+}> = ({ title, stats, winner, accentClass, titleClass }) => (
+  <div className={`rounded-2xl border p-4 space-y-2.5 ${accentClass}`}>
+    <div className="flex items-center justify-between">
+      <span className={`text-base font-black ${titleClass}`}>{title}</span>
+      {winner && (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black">
+          <Award className="w-3 h-3" />
+          WINNER
+        </span>
+      )}
+    </div>
+    <div className="text-3xl font-black text-white tabular-nums">{stats.score}</div>
+    <div className="grid grid-cols-2 gap-1.5 text-xs text-slate-200 pt-1 border-t border-white/10">
+      <span>穿墙：{stats.wallsCleared}/{stats.wallsTotal}</span>
+      <span>完美：{stats.perfects}</span>
+      <span>福星：{stats.starsCaught}</span>
+      <span>连击：{stats.maxCombo}×</span>
+    </div>
+  </div>
+);
