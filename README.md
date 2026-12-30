@@ -9,7 +9,7 @@
 **Great Wall Pose Rush** is a browser-based **3D webcam motion-tracking pose game** inspired by *Pose Rush*, reimagined along **The Great Wall of China**. Strike 24 dynamic full-body poses to slip through oncoming carved cutout walls — solo or head-to-head in **2-Player Split-Screen** using a single webcam!
 
 - **Live Demo (HTTPS)**: https://dongxu.is-a.dev/pose-rush/
-- **Version**: `v1.3` (One-Click Fullscreen Support for Windows & macOS + `F` Shortcut)
+- **Version**: `v2.0` (Account System + Google Sign-In + Endless Ranked Top 10 Leaderboard)
 
 ### Key Features
 
@@ -36,6 +36,11 @@
   - **Classic Pose Hero (Default)**: High-contrast chunky arms & bright cuffs for crystal-clear pose readability.
   - **Terracotta Warrior (秦始皇兵马俑)**, **Sun Wukong (齐天大圣 · 孙悟空)**, **Ultraman (光之巨人 · 奥特曼)**, and **Iron Man Mark 85 (漫威钢铁侠)**.
   - **Optional Realistic PBR `.glb` & Custom Model Import**: Built-in `Michelle.glb` / `Soldier.glb` plus drag-and-drop **Blender / Mixamo `.glb`** support with full-body real-time 3D skeleton IK retargeting.
+
+- **Account System & Endless Ranked Top 10 Leaderboard (`v2.0`)**
+  - **Local Account Register/Login** (PBKDF2-SHA256 salted password hashes, 30-day HttpOnly session cookie) + **Google / Gmail One-Click Sign-In** (Google Identity Services ID token verification).
+  - Guests can jump right into timed 60s/90s/120s play; **Unlimited (`∞`) Ranked Mode** with webcam tracks your scores on the live **Homepage Top 10 Leaderboard** (switch between **Best Single Run** and **Cumulative Total Score**).
+  - Powered by a zero-dependency Python 3 + SQLite WAL backend (`server/app.py`, ~20 MB RAM).
 
 - **Guofeng EDM Soundtrack & Performance Mode**
   - Randomized-start, round-robin cycling Chinese traditional + EDM background music with boosted, compressed Web Audio procedural SFX.
@@ -75,7 +80,7 @@ npm run build
 **长城穿墙秀（Great Wall Pose Rush）** 是一款基于浏览器的 **3D 摄像头体感穿墙健身游戏**，以**中国万里长城**为核心主题，支持 **单人闯关（1P）** 与 **单摄像头双人分屏同时竞赛（2P）**，打开 Windows 或 macOS 浏览器即可零安装开玩。
 
 - **在线体验（HTTPS）**：https://dongxu.is-a.dev/pose-rush/
-- **版本**：`v1.3`（新增 Windows / macOS 一键全屏沉浸模式与 `F` 快捷键）
+- **版本**：`v2.0`（本地账号 + Google / Gmail 一键登录 + 不限时天梯积分榜 Top 10）
 
 ### 核心特色
 
@@ -101,6 +106,11 @@ npm run build
 - **5 款内置特色人物 + 自定义 `.glb` 角色工坊**
   - 默认采用 **原版体感健将**（手臂粗壮高对比、辨识度最高），可随时一键切换：**秦始皇兵马俑**、**齐天大圣 · 孙悟空**、**光之巨人 · 奥特曼**、**漫威钢铁侠 · Mk85**。
   - 额外内置写实骨骼模型（`Michelle.glb` / `Soldier.glb`）并支持拖拽导入自定义 **Blender / Mixamo `.glb`** 模型（全身实时 3D 骨骼 IK 联动）。
+
+- **账号体系与不限时天梯积分榜 Top 10（`v2.0`）**
+  - 支持 **本地账号注册/登录**（PBKDF2-SHA256 加盐哈希 + 30 天 HttpOnly Cookie 免登录）以及 **Google / Gmail 一键登录**（服务端校验 Google ID Token）。
+  - 游客可直接体验 60/90/120 秒限时模式；登录用户使用摄像头开启 **不限时 ∞ 天梯挑战**，结算成绩自动上报并实时登上首页 **Top 10 天梯榜**（支持切换「单局巅峰」与「累计总分」双榜）。
+  - 后端采用零第三方依赖的轻量 Python 3 + SQLite WAL（`server/app.py`，常驻仅占约 20 MB 内存）。
 
 - **国风电音 BGM + 老电脑 60fps 极速模式**
   - 内置两首国风电音 BGM，每局随机抽选开场曲目并自动轮询循环播放，配合增强动态压缩的五声音阶交互音效。

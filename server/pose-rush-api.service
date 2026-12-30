@@ -1,0 +1,17 @@
+[Unit]
+Description=Great Wall Pose Rush Auth & Leaderboard API
+After=network.target
+
+[Service]
+Type=simple
+User=opc
+WorkingDirectory=/opt/pose-rush-api
+EnvironmentFile=-/etc/pose-rush.env
+ExecStart=/usr/bin/python3 /opt/pose-rush-api/app.py
+Restart=always
+RestartSec=3
+MemoryMax=90M
+CPUQuota=40%
+
+[Install]
+WantedBy=multi-user.target

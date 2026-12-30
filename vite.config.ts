@@ -14,5 +14,8 @@ export default defineConfig({
   server: {
     port: 5179,
     strictPort: false,
+    proxy: {
+      '/api': 'http://127.0.0.1:8002',
+    },
   },
 });

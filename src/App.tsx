@@ -7,6 +7,8 @@ import {
   Flame,
   Infinity as InfinityIcon,
   Keyboard,
+  LogIn,
+  LogOut,
   Maximize2,
   Minimize2,
   Music,
@@ -22,8 +24,19 @@ import {
   VolumeX,
   Zap,
 } from 'lucide-react';
+import {
+  type AuthUser,
+  type LeaderboardResponse,
+  type RunSubmitResponse,
+  fetchLeaderboard,
+  fetchMe,
+  logoutUser,
+  submitRankedRun,
+} from './api/client';
+import { AuthModal } from './components/AuthModal';
 import { CameraOverlay } from './components/CameraOverlay';
 import { CharacterModal } from './components/CharacterModal';
+import { LeaderboardPanel } from './components/LeaderboardPanel';
 import { BGM_TRACKS, GreatWallBgmPlayer } from './game/audio';
 import { PoseRushGame } from './game/PoseRushGame';
 import {
@@ -137,6 +150,17 @@ export default function App() {
   const [p2Char, setP2Char] = useState<CharacterInfo>(() => DEFAULT_CHAR(2));
   const [charModalOpen, setCharModalOpen] = useState(false);
 
+  // Auth & Ranked Leaderboard state
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [googleClientId, setGoogleClientId] = useState<string>('');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authReason, setAuthReason] = useState<string | null>(null);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardResponse | null>(null);
+  const [lbLoading, setLbLoading] = useState(false);
+  const [rankSubmitResult, setRankSubmitResult] = useState<RunSubmitResponse | null>(null);
+  const [rankSubmitNote, setRankSubmitNote] = useState<string | null>(null);
+  const pendingCameraAfterAuthRef = useRef(false);
+
   const [telemetry, setTelemetry] = useState<PoseTelemetry>(INITIAL_TELEMETRY);
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -242,6 +266,29 @@ export default function App() {
     p2GameRef.current?.setPerformanceMode(turboMode);
   }, [turboMode, playerCount]);
 
+  const refreshLeaderboard = useCallback(async () => {
+    setLbLoading(true);
+    try {
+      const lb = await fetchLeaderboard();
+      setLeaderboard(lb);
+    } catch {
+      // Offline / dev without API running: keep gracefully silent
+    } finally {
+      setLbLoading(false);
+    }
+  }, []);
+
+  // Load auth session & Top 10 leaderboard on mount
+  useEffect(() => {
+    fetchMe()
+      .then(({ user: u, googleClientId: cid }) => {
+        setUser(u);
+        setGoogleClientId(cid || '');
+      })
+      .catch(() => {});
+    void refreshLeaderboard();
+  }, [refreshLeaderboard]);
+
   // Silently pre-warm MediaPipe WASM + AI model in background 1.2s after opening Lobby
   // so clicking "开启摄像头" opens near-instantly!
   useEffect(() => {
@@ -300,6 +347,8 @@ export default function App() {
   const beginCountdown = useCallback(() => {
     const seed = Math.floor(Math.random() * 0x7fffffff) + 1;
     endedFlagsRef.current = [false, false];
+    setRankSubmitResult(null);
+    setRankSubmitNote(null);
     p1GameRef.current?.setSeed(seed);
     p2GameRef.current?.setSeed(seed);
     p1GameRef.current?.setDuration(duration);
@@ -334,7 +383,7 @@ export default function App() {
     };
   }, [phase]);
 
-  const startWithCamera = useCallback(async () => {
+  const launchCameraFlow = useCallback(async () => {
     setControlMode('camera');
     setCameraError(null);
     setCameraReady(false);
@@ -451,6 +500,41 @@ export default function App() {
     }
   }, [playerCount, beginCountdown]);
 
+  const startWithCamera = useCallback(() => {
+    // Endless Ranked Mode requires sign-in before starting!
+    if (duration === 0 && !user) {
+      pendingCameraAfterAuthRef.current = true;
+      setAuthReason('开启「不限时 ∞ 天梯挑战」需先登录账号，成绩将实时登上首页 Top 10！');
+      setAuthModalOpen(true);
+      return;
+    }
+    void launchCameraFlow();
+  }, [duration, user, launchCameraFlow]);
+
+  const handleAuthenticated = useCallback(
+    (authedUser: AuthUser) => {
+      setUser(authedUser);
+      setAuthModalOpen(false);
+      setAuthReason(null);
+      void refreshLeaderboard();
+      if (pendingCameraAfterAuthRef.current) {
+        pendingCameraAfterAuthRef.current = false;
+        void launchCameraFlow();
+      }
+    },
+    [refreshLeaderboard, launchCameraFlow],
+  );
+
+  const handleLogout = useCallback(async () => {
+    try {
+      await logoutUser();
+    } catch {
+      // ignore
+    }
+    setUser(null);
+    void refreshLeaderboard();
+  }, [refreshLeaderboard]);
+
   const handleForceStart = useCallback(() => {
     const video = videoRef.current;
     const aspect = video && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
@@ -474,13 +558,52 @@ export default function App() {
   const returnToLobby = useCallback(() => {
     stopCamera();
     setPhase('lobby');
-  }, [stopCamera]);
+    void refreshLeaderboard();
+  }, [stopCamera, refreshLeaderboard]);
 
   const finishEndlessNow = useCallback(() => {
-    p1GameRef.current?.finishNow();
+    const p1Final = p1GameRef.current?.finishNow();
     p2GameRef.current?.finishNow();
     setPhase('ended');
-  }, []);
+
+    if (duration !== 0) return;
+    if (controlModeRef.current !== 'camera') {
+      setRankSubmitNote('键盘试玩不计入天梯榜，开启摄像头体感即可冲击首页 Top 10！');
+      return;
+    }
+    if (!user) {
+      setRankSubmitNote('未登录状态成绩暂未上传，登录后即可参加天梯排名！');
+      return;
+    }
+    if (!p1Final || p1Final.elapsed < 5 || p1Final.score <= 0) {
+      setRankSubmitNote('本局有效游玩不足 5 秒或积分为 0，暂未计入天梯榜。');
+      return;
+    }
+
+    setRankSubmitNote('正在上传天梯成绩...');
+    submitRankedRun({
+      controlMode: 'camera',
+      duration: 0,
+      score: p1Final.score,
+      wallsCleared: p1Final.wallsCleared,
+      wallsTotal: p1Final.wallsTotal,
+      perfects: p1Final.perfects,
+      starsCaught: p1Final.starsCaught,
+      maxCombo: p1Final.maxCombo,
+      elapsedSec: p1Final.elapsed,
+      calories: p1Final.calories,
+      heroId: p1Char.presetId ?? 'custom',
+      playerCount: playerCountRef.current,
+    })
+      .then((res) => {
+        setRankSubmitResult(res);
+        setRankSubmitNote(null);
+        setLeaderboard(res.leaderboard);
+      })
+      .catch((err) => {
+        setRankSubmitNote(err instanceof Error ? err.message : '天梯成绩提交失败');
+      });
+  }, [duration, user, p1Char.presetId]);
 
   // Cross-browser Fullscreen support (Windows Chrome/Edge + macOS Chrome/Safari)
   const toggleFullscreen = useCallback(async () => {
@@ -551,7 +674,7 @@ export default function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (charModalOpen) return;
+      if (charModalOpen || authModalOpen) return;
       if (e.code === 'KeyF' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         void toggleFullscreen();
@@ -585,7 +708,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [charModalOpen, toggleFullscreen]);
+  }, [charModalOpen, authModalOpen, toggleFullscreen]);
 
   // Character Studio handlers
   const handleSelectPreset = async (player: 1 | 2, presetId: CharacterPresetId) => {
@@ -785,19 +908,84 @@ export default function App() {
       {/* Lobby Overlay */}
       {phase === 'lobby' && (
         <div className="fixed inset-0 z-20 flex flex-col justify-between p-5 sm:p-8 pointer-events-none">
-          {/* Top Brand Banner */}
-          <div className="flex items-start justify-between">
-            <div className="pointer-events-auto rounded-3xl bg-slate-950/78 border border-amber-400/40 px-5 py-3.5 shadow-2xl">
-              <div className="flex items-center gap-2 text-amber-300 text-xs font-extrabold tracking-widest uppercase">
-                <Sparkles className="w-3.5 h-3.5" />
-                THE GREAT WALL EDITION · 体感穿墙健身
+          {/* Top Brand Banner + Account Pill + Top 10 Leaderboard */}
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-col items-start gap-2.5">
+              <div className="pointer-events-auto rounded-3xl bg-slate-950/78 border border-amber-400/40 px-5 py-3.5 shadow-2xl">
+                <div className="flex items-center gap-2 text-amber-300 text-xs font-extrabold tracking-widest uppercase">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  THE GREAT WALL EDITION · 体感穿墙健身
+                </div>
+                <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-300 to-red-400 drop-shadow">
+                  长城穿墙秀
+                </h1>
+                <p className="text-xs text-amber-100/80 mt-0.5">
+                  Great Wall Pose Rush · 实时 7 关节全身镜像 · 天梯 Top 10
+                </p>
               </div>
-              <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-300 to-red-400 drop-shadow">
-                长城穿墙秀
-              </h1>
-              <p className="text-xs text-amber-100/80 mt-0.5">
-                Great Wall Pose Rush · 实时 7 关节全身镜像 · 24 套中西合璧招式
-              </p>
+
+              {/* Account Status Pill */}
+              <div className="pointer-events-auto">
+                {user ? (
+                  <div className="inline-flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-slate-950/85 border border-teal-400/45 shadow-xl">
+                    {user.avatarUrl ? (
+                      <img
+                        src={user.avatarUrl}
+                        alt=""
+                        className="w-6 h-6 rounded-full object-cover border border-teal-300/60"
+                      />
+                    ) : (
+                      <span className="w-6 h-6 rounded-full bg-teal-500/30 border border-teal-300/60 text-xs font-black text-teal-200 flex items-center justify-center">
+                        {user.displayName.slice(0, 1).toUpperCase()}
+                      </span>
+                    )}
+                    <div className="text-xs leading-tight">
+                      <div className="font-extrabold text-white">{user.displayName}</div>
+                      <div className="text-[10px] text-teal-300">
+                        {leaderboard?.me?.bestRank
+                          ? `天梯第 ${leaderboard.me.bestRank} 名 · 最高 ${leaderboard.me.bestScore}`
+                          : '已登录 · 可冲击不限时天梯'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleLogout()}
+                      className="p-1.5 rounded-lg hover:bg-white/10 text-slate-400 hover:text-rose-300 transition cursor-pointer"
+                      title="退出登录"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pendingCameraAfterAuthRef.current = false;
+                      setAuthReason(null);
+                      setAuthModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-slate-950/85 hover:bg-slate-900 border border-amber-400/50 text-amber-200 text-xs font-extrabold shadow-xl transition cursor-pointer"
+                  >
+                    <LogIn className="w-3.5 h-3.5 text-amber-300" />
+                    登录 / 注册（解锁不限时天梯冲榜）
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Right-side Homepage Top 10 Leaderboard (below top-right utility bar) */}
+            <div className="mt-12 hidden md:block">
+              <LeaderboardPanel
+                data={leaderboard}
+                loading={lbLoading}
+                user={user}
+                onRefresh={() => void refreshLeaderboard()}
+                onOpenAuth={() => {
+                  pendingCameraAfterAuthRef.current = false;
+                  setAuthReason(null);
+                  setAuthModalOpen(true);
+                }}
+              />
             </div>
           </div>
 
@@ -846,7 +1034,7 @@ export default function App() {
                         : 'text-slate-300 hover:text-white'
                     }`}
                   >
-                    {sec === 0 ? '不限时 ∞' : `${sec}秒`}
+                    {sec === 0 ? '不限时 ∞ 天梯' : `${sec}秒`}
                   </button>
                 ))}
               </div>
@@ -993,6 +1181,27 @@ export default function App() {
             </div>
 
             <div className="p-6 space-y-5">
+              {/* Ranked Endless Result Banner */}
+              {rankSubmitResult && (
+                <div className="rounded-2xl bg-gradient-to-r from-amber-500/20 via-yellow-500/15 to-teal-500/20 border border-amber-400/55 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-black text-amber-200">
+                    <Trophy className="w-5 h-5 text-yellow-300 shrink-0" />
+                    <span>
+                      {rankSubmitResult.isNewBest
+                        ? `刷新个人天梯纪录！当前全服第 ${rankSubmitResult.bestRank ?? '-'} 名`
+                        : `已计入长城天梯！当前全服第 ${rankSubmitResult.bestRank ?? '-'} 名`}
+                    </span>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-teal-200">
+                    个人最高 {rankSubmitResult.bestScore} · 累计 {rankSubmitResult.totalScore}（第 {rankSubmitResult.totalRank ?? '-'} 名）
+                  </span>
+                </div>
+              )}
+              {!rankSubmitResult && rankSubmitNote && (
+                <div className="rounded-xl bg-slate-950/75 border border-white/15 px-4 py-2.5 text-xs text-amber-200/90 text-center">
+                  {rankSubmitNote}
+                </div>
+              )}
               {!isDual ? (
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                   <StatTile label="总积分" value={`${p1Stats.score}`} accent="text-amber-300" />
@@ -1050,6 +1259,19 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Auth Modal (Local + Google / Gmail Sign-In) */}
+      <AuthModal
+        open={authModalOpen}
+        reason={authReason}
+        googleClientId={googleClientId}
+        onClose={() => {
+          pendingCameraAfterAuthRef.current = false;
+          setAuthModalOpen(false);
+          setAuthReason(null);
+        }}
+        onAuthenticated={handleAuthenticated}
+      />
 
       {/* Character Studio Modal */}
       <CharacterModal
