@@ -102,6 +102,10 @@ interface AirdropStar {
   due: number;
   turn: number;
   taken: number;
+  magnetSide: -1 | 0 | 1;
+  magnetT: number;
+  magnetStart: THREE.Vector3;
+  catchPos: THREE.Vector3;
 }
 
 interface ConfettiParticle {
@@ -175,6 +179,10 @@ export class PoseRushGame {
     due: 0,
     turn: 0,
     taken: 0,
+    magnetSide: -1,
+    magnetT: 0,
+    magnetStart: new THREE.Vector3(),
+    catchPos: new THREE.Vector3(),
   }));
   private airdropMesh: THREE.InstancedMesh;
   private starRingMesh: THREE.InstancedMesh;
@@ -562,6 +570,9 @@ export class PoseRushGame {
     for (const t of this.treats) {
       t.live = false;
       t.catchable = false;
+      t.taken = 0;
+      t.magnetSide = -1;
+      t.magnetT = 0;
     }
     this.airdropMesh.visible = false;
     this.starRingMesh.visible = false;
@@ -793,6 +804,8 @@ export class PoseRushGame {
       t.live = true;
       t.catchable = false;
       t.taken = 0;
+      t.magnetSide = -1;
+      t.magnetT = 0;
       t.turn = this.rng() * 6;
       t.due = startTau + 2.05 + 0.42 * i;
     });
@@ -1434,7 +1447,7 @@ export class PoseRushGame {
       this.flightFrom = Infinity;
       this.flightTimer = 0;
       if (!isDemo) this.audio.playPerfectBell();
-      this.emitCallout('木鸢空投 · 伸手抓福星！', 'gold');
+      this.emitCallout('木鸢空投 · 挥手磁吸福星！', 'gold');
     }
 
     this.kite.group.visible = this.flightTimer >= 0;
@@ -1463,7 +1476,7 @@ export class PoseRushGame {
       }
     }
 
-    // Update 6 Parachute Stars, Target Rings & Hand-Catch Detection!
+    // Update 6 Parachute Stars, Magnetic Suction Flight, Target Rings & Impact Shockwaves!
     let liveCount = 0;
     let ringCount = 0;
     for (let i = 0; i < this.treats.length; i++) {
@@ -1478,23 +1491,37 @@ export class PoseRushGame {
       }
 
       const rem = t.due - this.tau;
-      if (rem > 1.25) t.from.copy(this.kite.group.position);
+      if (rem > 1.25 && t.magnetSide === -1 && t.taken === 0) {
+        t.from.copy(this.kite.group.position);
+      }
+
+      const frac = THREE.MathUtils.clamp(rem / 1.25, 0, 1);
+      const q = frac * frac;
+      let sx = THREE.MathUtils.lerp(t.x * POSE_SCALE, t.from.x, q) + 0.05 * Math.sin(2.2 * this.clock + t.turn);
+      let sy =
+        THREE.MathUtils.lerp(poseUnitToWorldY(t.y) - 0.1, t.from.y + 0.5, q) +
+        0.85 * Math.sin(frac * Math.PI);
+      let sz = THREE.MathUtils.lerp(0.05, t.from.z + 1.1, q);
 
       let scale = 1;
-      let extraY = 0;
       let spinBoost = 1.1;
+      let showRing = false;
+      let ringScale = 1;
+      let ringX = sx;
+      let ringY = sy;
+      let ringZ = sz + 0.05;
 
       if (t.taken > 0) {
-        // CAUGHT animation: joyful upward rocket pop + burst expansion before disappearing!
+        // STAGE 2: IMPACT CELEBRATION! Star pops & rockets up from palm while golden shockwave ring bursts outward!
         t.taken += dt;
-        if (t.taken > 0.34) {
+        if (t.taken > 0.42) {
           t.live = false;
           t.catchable = false;
           this.starsDroppedInWave++;
           if (this.starsDroppedInWave >= 6 && !isDemo) {
             if (this.starsCaughtInWave >= 6) {
               this.score += 80;
-              this.audio.playPass(2);
+              this.audio.playStarAllClear();
               this.emitCallout('★ 福星全收！完美 +80', 'gold');
             } else if (this.starsCaughtInWave > 0) {
               this.emitCallout(`空投结束 · 摘得 ${this.starsCaughtInWave}/6 颗福星！`, 'sky');
@@ -1503,17 +1530,75 @@ export class PoseRushGame {
           this.pushStats(true);
           continue;
         }
-        const p = t.taken / 0.34;
-        scale = p < 0.35 ? 1 + p * 1.45 : Math.max(0.01, (1 - p) * 2.3);
-        extraY = p * 1.55;
+        const p = t.taken / 0.42;
+        sx = t.catchPos.x;
+        sy = t.catchPos.y + p * 1.45;
+        sz = t.catchPos.z;
+        scale = p < 0.28 ? 1.15 + p * 2.2 : Math.max(0.01, (1 - p) * 2.45);
+        spinBoost = 18;
+        // Expanding golden shockwave ring right at your palm!
+        showRing = p < 0.72;
+        ringX = t.catchPos.x;
+        ringY = t.catchPos.y;
+        ringZ = t.catchPos.z + 0.08;
+        ringScale = 0.75 + p * 3.0;
+      } else if (t.magnetSide !== -1) {
+        // STAGE 1: MAGNETIC SUCTION FLIGHT! Star visibly zips straight into your palm with sparkle trail!
+        t.magnetT = Math.min(1, t.magnetT + dt / 0.16);
+        const ease = t.magnetT * t.magnetT * (3 - 2 * t.magnetT);
+        this.avatar.getHandWorldPosition(t.magnetSide, this.tmpHand);
+        sx = THREE.MathUtils.lerp(t.magnetStart.x, this.tmpHand.x, ease);
+        sy = THREE.MathUtils.lerp(t.magnetStart.y, this.tmpHand.y, ease) + Math.sin(ease * Math.PI) * 0.28;
+        sz = THREE.MathUtils.lerp(t.magnetStart.z, this.tmpHand.z, ease);
+        scale = 1.05 + 0.25 * ease;
         spinBoost = 14;
+        showRing = true;
+        ringX = sx;
+        ringY = sy;
+        ringZ = sz + 0.06;
+        ringScale = 1.1 - 0.5 * ease;
+
+        // Golden trail sparkles while zipping into your hand
+        if (Math.random() < 0.75) {
+          this.emitParticles(sx, sy, sz, 2, [0xfde047, 0xffffff], 1.8, 0.16, 0.28, 1.5);
+        }
+
+        if (t.magnetT >= 1) {
+          t.taken = 0.001;
+          t.catchPos.copy(this.tmpHand);
+          this.starsCaughtInWave++;
+          if (t.magnetSide === 0) this.snapPopL = 1;
+          else this.snapPopR = 1;
+          this.bounce = Math.max(this.bounce, 0.55);
+          this.fovKick = Math.max(this.fovKick, 2.4);
+          if (!isDemo) {
+            this.starsCaught++;
+            this.score += 25;
+            this.moves++;
+            this.audio.playCatchStar(this.starsCaughtInWave);
+            this.emitCallout(`★ 磁吸摘星！+25 (${this.starsCaughtInWave}/6)`, 'gold');
+          }
+          this.emitParticles(
+            this.tmpHand.x,
+            this.tmpHand.y,
+            this.tmpHand.z + 0.08,
+            24,
+            [0xfde047, 0xfbbf24, 0xffffff, 0x22c55e],
+            7.0,
+            0.3,
+            0.72,
+            4.5,
+          );
+          this.pushStats(true);
+        }
       } else {
+        // Hovering / Parachuting state — wide magnetic capture field!
         scale = THREE.MathUtils.clamp((1.25 - rem) * 4, 0, 1);
-        t.catchable = rem < 0.52 && rem > -1.35;
-        if (rem < -1.35) {
-          // MISSED animation: clearly drops down and fades out (opposite of caught upward pop!)
-          const missP = -(rem + 1.35) * 2.2;
-          extraY = -missP * 1.15;
+        t.catchable = rem < 0.85 && rem > -1.55;
+        if (rem < -1.55) {
+          // MISSED animation: clearly drops down and fades out
+          const missP = -(rem + 1.55) * 2.2;
+          sy -= missP * 1.2;
           scale = Math.max(0, 1 - missP);
           if (scale === 0) {
             t.live = false;
@@ -1527,79 +1612,67 @@ export class PoseRushGame {
           }
         }
 
-        // Check if either player hand OR forearm reaches the star!
+        // Wide Magnetic Capture Detection: raising or waving a hand anywhere toward the star snaps it in!
         if (t.catchable && this.phase !== 'calibrating' && this.phase !== 'countdown') {
           const fig = this.input.camera && !isDemo ? this.rawBody : this.displayFigure;
-          let caught = false;
+          let bestSide: -1 | 0 | 1 = -1;
+          let bestScore = Infinity;
+
           for (const side of [0, 1] as const) {
+            const [shX, shY] = fig.s[side];
             const [ex, ey] = fig.e[side];
             const [wx, wy] = fig.w[side];
             const len = Math.hypot(wx - ex, wy - ey) || 1;
-            const tipX = wx + ((wx - ex) / len) * 0.28;
-            const tipY = wy + ((wy - ey) / len) * 0.28;
-            const midX = (ex + wx) * 0.5;
-            const midY = (ey + wy) * 0.5;
+            const tipX = wx + ((wx - ex) / len) * 0.35;
+            const tipY = wy + ((wy - ey) / len) * 0.35;
             const dist = Math.min(
               Math.hypot(tipX - t.x, tipY - t.y),
               Math.hypot(wx - t.x, wy - t.y),
-              Math.hypot(midX - t.x, midY - t.y),
+              Math.hypot(ex - t.x, ey - t.y),
             );
-            if (dist < 1.08) {
-              caught = true;
-              break;
+
+            // Check if player raised or extended this arm out (not resting straight down)
+            const handLifted = wy > shY - 0.35 || Math.abs(wx - shX) > 0.65;
+            const sameSide = (side === 0 && t.x < 0) || (side === 1 && t.x > 0);
+            const magnetRadius = sameSide && handLifted ? 2.25 : 1.72;
+
+            if (dist < magnetRadius && dist < bestScore) {
+              bestScore = dist;
+              bestSide = side;
             }
           }
-          if (caught) {
-            t.taken = 0.001;
+
+          if (bestSide !== -1) {
+            t.magnetSide = bestSide;
+            t.magnetT = 0.001;
             t.catchable = false;
-            this.starsCaughtInWave++;
-            this.bounce = Math.max(this.bounce, 0.48);
-            this.fovKick = Math.max(this.fovKick, 1.8);
-            if (!isDemo) {
-              this.starsCaught++;
-              this.score += 25;
-              this.moves++;
-              this.audio.playCatchStar(this.starsCaughtInWave);
-              this.emitCallout(`★ 摘星成功！+25 (${this.starsCaughtInWave}/6)`, 'gold');
-            }
-            this.emitParticles(
-              t.x * POSE_SCALE,
-              poseUnitToWorldY(t.y),
-              0.15,
-              18,
-              [0xfde047, 0xfbbf24, 0xffffff, 0x22c55e],
-              6.2,
-              0.28,
-              0.65,
-              4,
-            );
+            t.magnetStart.set(sx, sy, sz);
+            if (!isDemo) this.audio.playStarMagnetPull();
           }
+        }
+
+        if (t.catchable) {
+          showRing = true;
+          ringX = sx;
+          ringY = sy;
+          ringZ = sz + 0.05;
+          ringScale = 0.96 + 0.18 * Math.sin(12 * this.clock + i);
         }
       }
 
       liveCount++;
-      const frac = THREE.MathUtils.clamp(rem / 1.25, 0, 1);
-      const q = frac * frac;
-      const sx = THREE.MathUtils.lerp(t.x * POSE_SCALE, t.from.x, q) + 0.05 * Math.sin(2.2 * this.clock + t.turn);
-      const sy =
-        THREE.MathUtils.lerp(poseUnitToWorldY(t.y) - 0.1, t.from.y + 0.5, q) +
-        0.85 * Math.sin(frac * Math.PI) +
-        extraY;
-      const sz = THREE.MathUtils.lerp(0.05, t.from.z + 1.1, q);
-
       const pulse = t.catchable ? 1.08 + 0.1 * Math.sin(14 * this.clock + i) : 1;
       this.tmpObj.position.set(sx, sy, sz);
       this.tmpObj.rotation.set(0, t.turn + spinBoost * this.clock, 0.14 * Math.sin(2.5 * this.clock + t.turn));
-      this.tmpObj.scale.setScalar(0.95 * scale * pulse);
+      this.tmpObj.scale.setScalar(0.96 * scale * pulse);
       this.tmpObj.updateMatrix();
       this.airdropMesh.setMatrixAt(i, this.tmpObj.matrix);
 
-      // Show bright pulsing golden ring around star when it's in catchable hand range!
-      if (t.catchable && t.taken === 0) {
+      if (showRing) {
         ringCount++;
-        this.tmpObj.position.set(sx, sy, sz + 0.05);
-        this.tmpObj.rotation.set(0, 0, this.clock * 2.5);
-        this.tmpObj.scale.setScalar(0.95 + 0.16 * Math.sin(12 * this.clock + i));
+        this.tmpObj.position.set(ringX, ringY, ringZ);
+        this.tmpObj.rotation.set(0, 0, this.clock * (t.taken > 0 ? 9 : 2.8));
+        this.tmpObj.scale.setScalar(ringScale);
         this.tmpObj.updateMatrix();
         this.starRingMesh.setMatrixAt(i, this.tmpObj.matrix);
       } else {
@@ -1614,7 +1687,6 @@ export class PoseRushGame {
     this.starRingMesh.visible = ringCount > 0;
     if (liveCount > 0) this.airdropMesh.instanceMatrix.needsUpdate = true;
     if (ringCount > 0) this.starRingMesh.instanceMatrix.needsUpdate = true;
-    void this.tmpHand;
   }
 
   private updateDrumParade(dt: number): void {
@@ -1725,6 +1797,7 @@ export class PoseRushGame {
       ? MOODS.finale.label
       : [MOODS.dawn.label, MOODS.sunset.label, MOODS.lantern.label][this.tierLevel];
 
+    const airdropActive = this.flightTimer >= 0 || this.treats.some((t) => t.live);
     return {
       score: Math.round(this.score),
       wallsCleared: this.wallsCleared,
@@ -1732,7 +1805,7 @@ export class PoseRushGame {
       perfects: this.perfects,
       perfectStreak: this.perfectStreak,
       starsCaught: this.starsCaught,
-      airdropActive: this.flightTimer >= 0 || this.treats.some((t) => t.live),
+      airdropActive,
       airdropCaught: this.starsCaughtInWave,
       combo: this.combo,
       maxCombo: this.maxCombo,
@@ -1743,14 +1816,18 @@ export class PoseRushGame {
       stageLabel: moodLabel,
       currentPoseName: front?.legible
         ? front.pose.name
-        : front?.kind === 'secret'
-          ? '神秘锦盒墙 ?'
-          : '准备接招',
+        : airdropActive
+          ? '★ 挥手磁吸福星！'
+          : front?.kind === 'secret'
+            ? '神秘锦盒墙 ?'
+            : '准备接招',
       currentPoseEn: front?.legible
         ? front.pose.enName
-        : front?.kind === 'secret'
-          ? 'MYSTERY WALL'
-          : 'GET READY',
+        : airdropActive
+          ? 'WAVE HANDS TO MAGNET-CATCH'
+          : front?.kind === 'secret'
+            ? 'MYSTERY WALL'
+            : 'GET READY',
       holdProgress: front?.held ?? 0,
       verdict: {
         body: this.verdict.body,

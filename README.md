@@ -9,7 +9,7 @@
 **Great Wall Pose Rush** is a browser-based **3D webcam motion-tracking pose game** inspired by *Pose Rush*, reimagined along **The Great Wall of China**. Strike 24 dynamic full-body poses to slip through oncoming carved cutout walls — solo or head-to-head in **2-Player Split-Screen** using a single webcam!
 
 - **Live Demo (HTTPS)**: https://dongxu.is-a.dev/pose-rush/
-- **Version**: `v1.1.0` (V1.1 — Added Unlimited / Endless Mode `∞`)
+- **Version**: `v1.2` (Magnetic Star Catching + Shockwave FX & Ascending Chimes)
 
 ### Key Features
 
@@ -75,7 +75,7 @@ npm run build
 **长城穿墙秀（Great Wall Pose Rush）** 是一款基于浏览器的 **3D 摄像头体感穿墙健身游戏**，以**中国万里长城**为核心主题，支持 **单人闯关（1P）** 与 **单摄像头双人分屏同时竞赛（2P）**，打开 Windows 或 macOS 浏览器即可零安装开玩。
 
 - **在线体验（HTTPS）**：https://dongxu.is-a.dev/pose-rush/
-- **版本**：`v1.1.0`（V1.1 — 新增不限时无尽模式 `∞`）
+- **版本**：`v1.2`（木鸢空投福星升级为强磁吸飞入手中 + 掌心光波炸裂与音效）
 
 ### 核心特色
 

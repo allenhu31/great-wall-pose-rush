@@ -93,12 +93,31 @@ export class GreatWallAudio {
     notes.forEach((n, i) => this.tone(n, n * 1.01, 0.16, 'triangle', 0.13, i * 0.05));
   }
 
-  /** Catching a parachute star from the Wooden Kite airship (pentatonic scale!). */
+  /** Ascending magnetic suction whoosh-zip as a parachute star flies toward your palm! */
+  playStarMagnetPull(): void {
+    this.tone(330, 880, 0.14, 'sine', 0.1);
+    this.tone(520, 1240, 0.12, 'triangle', 0.06, 0.02);
+  }
+
+  /** Rich sparkling crystalline chime + pop when a magnetized star lands in your hand (ascending pentatonic scale!). */
   playCatchStar(count: number): void {
     const pent = [523.25, 587.33, 659.25, 783.99, 880, 1046.5, 1174.66];
-    const f = pent[Math.min(count, pent.length - 1)];
-    this.tone(f, f * 1.03, 0.14, 'triangle', 0.14);
-    this.tone(f * 2, f * 2, 0.11, 'sine', 0.06, 0.02);
+    const idx = Math.max(0, Math.min(count - 1, pent.length - 1));
+    const f = pent[idx];
+    // Tactile palm impact pop
+    this.tone(240, 115, 0.06, 'sine', 0.16);
+    // Main ascending pentatonic chime + glittering octave/fifth harmonics
+    this.tone(f, f * 1.02, 0.2, 'triangle', 0.18);
+    this.tone(f * 1.5, f * 1.51, 0.18, 'sine', 0.11, 0.035);
+    this.tone(f * 2, f * 2.02, 0.24, 'sine', 0.12, 0.065);
+  }
+
+  /** Grand golden fanfare when collecting all 6/6 airdrop stars! */
+  playStarAllClear(): void {
+    [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98].forEach((f, i) => {
+      this.tone(f, f * 1.01, 0.28, 'triangle', 0.15, i * 0.055);
+      this.tone(f * 2, f * 2, 0.22, 'sine', 0.07, i * 0.055 + 0.02);
+    });
   }
 
   /** Wall landing thud (Chinese war drum beat!). */
