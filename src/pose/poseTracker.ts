@@ -1,4 +1,4 @@
-import type { NormalizedLandmark, PlayerCount, PoseModelTier } from '../types';
+import type { NormalizedLandmark, PoseModelTier } from '../types';
 
 export type MultiPoseCallback = (
   poses: NormalizedLandmark[][],
@@ -25,7 +25,7 @@ export class PoseTracker {
   private lastTick = 0;
   private readyPromise: Promise<void> | null = null;
   private poseTimestamps: number[] = [];
-  private activeNumPoses: PlayerCount = 1;
+  private activeNumPoses = 1;
   private desiredTier: PoseModelTier = 'full';
 
   backend: 'direct-gpu' | 'worker-gpu' | 'worker-cpu' | 'none' = 'none';
@@ -66,6 +66,14 @@ export class PoseTracker {
     this.desiredTier = tier;
     if (this.worker) {
       this.worker.postMessage({ type: 'set-model-tier', modelTier: tier });
+    }
+  }
+
+  setNumPoses(numPoses: number): void {
+    const clamped = Math.max(1, Math.min(3, Math.round(numPoses)));
+    this.activeNumPoses = clamped;
+    if (this.worker) {
+      this.worker.postMessage({ type: 'set-num-poses', numPoses: clamped });
     }
   }
 
@@ -117,22 +125,22 @@ export class PoseTracker {
 
   async startCamera(
     videoEl: HTMLVideoElement,
-    numPoses: PlayerCount,
+    numPoses: number,
     onPoses: MultiPoseCallback,
     tier?: PoseModelTier,
   ): Promise<void> {
     this.stop();
     this.video = videoEl;
     this.onPoses = onPoses;
-    this.activeNumPoses = numPoses;
+    this.activeNumPoses = Math.max(1, Math.min(3, Math.round(numPoses)));
     if (tier) {
       this.desiredTier = tier;
       if (this.worker) this.worker.postMessage({ type: 'set-model-tier', modelTier: tier });
     }
 
-    // Higher crisp capture resolution (480x360 for 1P, 640x480 for 2P) for accurate 33-point full-body tracking
-    const idealW = numPoses === 2 ? 640 : 480;
-    const idealH = numPoses === 2 ? 480 : 360;
+    // Higher crisp capture resolution (480x360 for 1P, 640x480 for multi-person tracking)
+    const idealW = this.activeNumPoses >= 2 ? 640 : 480;
+    const idealH = this.activeNumPoses >= 2 ? 480 : 360;
     const maxW = 640;
     const maxH = 480;
 
@@ -149,7 +157,7 @@ export class PoseTracker {
       }),
     ]);
 
-    this.worker?.postMessage({ type: 'set-num-poses', numPoses });
+    this.worker?.postMessage({ type: 'set-num-poses', numPoses: this.activeNumPoses });
     this.stream = stream;
     videoEl.srcObject = stream;
     videoEl.muted = true;
@@ -230,10 +238,10 @@ export class PoseTracker {
     const now = performance.now();
     try {
       const targetW =
-        this.activeNumPoses === 2
+        this.activeNumPoses >= 2
           ? this.modelTier === 'full'
-            ? 480
-            : 384
+            ? 448
+            : 352
           : this.modelTier === 'full'
             ? 384
             : 288;

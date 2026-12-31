@@ -1,5 +1,5 @@
 import React from 'react';
-import { Camera, Keyboard, Sparkles, Users } from 'lucide-react';
+import { Camera, Keyboard, Lock, ShieldAlert, Sparkles, Users } from 'lucide-react';
 import type { FramingAdvice, GamePhase, PlayerCount, PoseTelemetry } from '../types';
 
 interface CameraOverlayProps {
@@ -121,6 +121,31 @@ export const CameraOverlay: React.FC<CameraOverlayProps> = ({
               >
                 改用键盘快速试玩
               </button>
+            </div>
+          )}
+
+          {/* Player Lock Status Pill (1P top banner in PiP) */}
+          {!isDual && !isCalibrating && cameraReady && telemetry.lockStatus.locked && (
+            <div className="absolute top-1.5 inset-x-2 flex items-center justify-between gap-1 pointer-events-none">
+              {telemetry.lockStatus.statusText === 'hijack-blocked' ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-600/92 border border-rose-200/70 text-white text-[10px] font-extrabold shadow animate-pulse">
+                  <ShieldAlert className="w-3 h-3 shrink-0" />
+                  已拦截他人 · 等待本人返回
+                </span>
+              ) : telemetry.lockStatus.statusText === 'waiting' ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/90 border border-amber-200/70 text-slate-950 text-[10px] font-extrabold shadow">
+                  <Lock className="w-3 h-3 shrink-0" />
+                  等待已锁定玩家返回...
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-950/75 border border-emerald-400/50 text-emerald-200 text-[10px] font-bold shadow">
+                  <Lock className="w-2.5 h-2.5 shrink-0 text-emerald-400" />
+                  已锁定本人
+                  {telemetry.lockStatus.bystanderCount > 0 && (
+                    <span className="text-rose-300 ml-0.5">· 已忽略{telemetry.lockStatus.bystanderCount}人</span>
+                  )}
+                </span>
+              )}
             </div>
           )}
 

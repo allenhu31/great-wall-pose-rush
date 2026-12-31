@@ -10,6 +10,7 @@ import {
   GraduationCap,
   Infinity as InfinityIcon,
   Keyboard,
+  Lock,
   LogIn,
   LogOut,
   Maximize2,
@@ -17,10 +18,12 @@ import {
   Music,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   SkipForward,
   Sparkles,
   Trophy,
+  Unlock,
   User,
   Users,
   Volume2,
@@ -50,6 +53,7 @@ import {
   createEmptyBodyInput,
   drawPoseOverlay,
 } from './pose/poseInput';
+import { PlayerIdentityLocker } from './pose/playerLock';
 import { PoseTracker } from './pose/poseTracker';
 import type {
   CharacterInfo,
@@ -99,6 +103,7 @@ const INITIAL_TELEMETRY: PoseTelemetry = {
   latencyMs: 0,
   backend: 'none',
   modelTier: 'full',
+  lockStatus: { locked: false, present: false, bystanderCount: 0, statusText: 'unlocked' },
 };
 
 const DEFAULT_CHAR = (playerId: 1 | 2): CharacterInfo => ({
@@ -132,6 +137,7 @@ export default function App() {
 
   const p1ExtractorRef = useRef(new UpperBodyPoseExtractor());
   const p2ExtractorRef = useRef(new UpperBodyPoseExtractor());
+  const p1LockerRef = useRef(new PlayerIdentityLocker());
   const p1AdvisorRef = useRef(new PoseFramingAdvisor('full'));
   const p2AdvisorRef = useRef(new PoseFramingAdvisor('right'));
   const pauseDetectorRef = useRef(new PauseHoldDetector());
@@ -139,6 +145,7 @@ export default function App() {
   const p1InputRef = useRef<PlayerBodyInput>(createEmptyBodyInput());
   const p2InputRef = useRef<PlayerBodyInput>(createEmptyBodyInput());
   const latestPosesRef = useRef<[NormalizedLandmark[] | null, NormalizedLandmark[] | null]>([null, null]);
+  const latestRawPosesRef = useRef<NormalizedLandmark[][]>([]);
 
   const [playerCount, setPlayerCount] = useState<PlayerCount>(1);
   const [duration, setDuration] = useState<number>(90);
@@ -155,6 +162,7 @@ export default function App() {
     if (typeof navigator === 'undefined') return 'full';
     return /macintosh|mac os x/i.test(navigator.userAgent) ? 'lite' : 'full';
   });
+  const [playerLockEnabled, setPlayerLockEnabled] = useState<boolean>(true);
   const [bgmIndex, setBgmIndex] = useState<number>(0);
 
   const [p1Stats, setP1Stats] = useState<GameStats>(INITIAL_STATS);
@@ -194,6 +202,8 @@ export default function App() {
   playerCountRef.current = playerCount;
   const controlModeRef = useRef(controlMode);
   controlModeRef.current = controlMode;
+  const playerLockEnabledRef = useRef(playerLockEnabled);
+  playerLockEnabledRef.current = playerLockEnabled;
   const p1VerdictAllRef = useRef(false);
   const p2VerdictAllRef = useRef(false);
   const lastTelemetryPushRef = useRef(0);
@@ -329,6 +339,15 @@ export default function App() {
     trackerRef.current?.setModelTier(poseModelTier);
   }, [poseModelTier]);
 
+  // Keep MediaPipe numPoses synced with Player Lock (1P needs numPoses=2 so Zhang San can be seen even if Li Si stands in front!)
+  useEffect(() => {
+    const needed = playerCount === 2 ? 2 : playerLockEnabled ? 2 : 1;
+    trackerRef.current?.setNumPoses(needed);
+    if (!playerLockEnabled) {
+      p1LockerRef.current.reset();
+    }
+  }, [playerLockEnabled, playerCount]);
+
   // Keep game durations & mute synced
   useEffect(() => {
     p1GameRef.current?.setDuration(duration);
@@ -431,6 +450,7 @@ export default function App() {
     setCameraReady(false);
     p1ExtractorRef.current.reset();
     p2ExtractorRef.current.reset();
+    p1LockerRef.current.reset();
     p1AdvisorRef.current.setZone(activeCount === 2 ? 'left' : 'full');
     p1AdvisorRef.current.reset();
     p2AdvisorRef.current.setZone('right');
@@ -452,23 +472,59 @@ export default function App() {
     }
 
     try {
+      // In 1P mode with Player Lock ON, detect up to 2 poses simultaneously so when Zhang San returns
+      // from drinking water while Li Si is still in frame, AI sees BOTH and immediately picks Zhang San!
+      const detectCount = activeCount === 2 ? 2 : playerLockEnabledRef.current ? 2 : 1;
       await trackerRef.current.startCamera(
         video,
-        activeCount,
+        detectCount,
         (poses, worldPoses, nowMs) => {
           const aspect = video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
           const isDual = playerCountRef.current === 2;
-          const assigned = isDual
-            ? assignTwoPlayerPoses(poses, worldPoses)
-            : {
-                screen: [poses[0] ?? null, null] as [NormalizedLandmark[] | null, NormalizedLandmark[] | null],
-                world: [worldPoses[0] ?? null, null] as [NormalizedLandmark[] | null, NormalizedLandmark[] | null],
-              };
-          const [p1Lm, p2Lm] = assigned.screen;
-          const [p1World, p2World] = assigned.world;
+          const curPhase = phaseRef.current;
+          latestRawPosesRef.current = poses;
+
+          let p1Lm: NormalizedLandmark[] | null = null;
+          let p2Lm: NormalizedLandmark[] | null = null;
+          let p1World: NormalizedLandmark[] | null = null;
+          let p2World: NormalizedLandmark[] | null = null;
+          let ignoredPoses: NormalizedLandmark[][] = [];
+          let lockStatus = {
+            locked: false,
+            present: poses.length > 0,
+            bystanderCount: 0,
+            statusText: 'unlocked' as 'locked' | 'waiting' | 'hijack-blocked' | 'unlocked',
+          };
+
+          if (isDual) {
+            const assigned = assignTwoPlayerPoses(poses, worldPoses);
+            [p1Lm, p2Lm] = assigned.screen;
+            [p1World, p2World] = assigned.world;
+          } else if (curPhase === 'calibrating') {
+            p1Lm = poses[0] ?? null;
+            p1World = worldPoses[0] ?? null;
+            ignoredPoses = poses.slice(1);
+          } else {
+            const lockRes = p1LockerRef.current.matchFromVideo(
+              video,
+              poses,
+              worldPoses,
+              nowMs,
+              playerLockEnabledRef.current,
+            );
+            p1Lm = lockRes.matchedLm;
+            p1World = lockRes.matchedWorld;
+            ignoredPoses = lockRes.ignoredPoses;
+            lockStatus = {
+              locked: lockRes.status.locked,
+              present: lockRes.status.present,
+              bystanderCount: lockRes.status.bystanderCount,
+              statusText: lockRes.status.statusText,
+            };
+          }
+
           latestPosesRef.current = [p1Lm, p2Lm];
 
-          const curPhase = phaseRef.current;
           const p1Adv = p1AdvisorRef.current.update(p1Lm, aspect, nowMs);
           const p2Adv = isDual ? p2AdvisorRef.current.update(p2Lm, aspect, nowMs) : null;
 
@@ -479,6 +535,11 @@ export default function App() {
             p1Prog = p1ExtractorRef.current.calibrate(p1Lm, aspect, p1Adv === null);
             p2Prog = isDual ? p2ExtractorRef.current.calibrate(p2Lm, aspect, p2Adv === null) : 1;
 
+            // Accumulate Zhang San's clothing + proportion appearance signature during calibration!
+            if (!isDual && playerLockEnabledRef.current && p1Lm && p1Adv === null) {
+              p1LockerRef.current.enrollFromVideo(video, p1Lm, false);
+            }
+
             // Count live joints during calibration for preview
             p1InputRef.current.visibleLandmarkCount = p1Lm
               ? p1Lm.filter((pt) => (pt.visibility ?? 1) >= 0.45 && pt.x >= 0 && pt.x <= 1 && pt.y >= 0 && pt.y <= 1).length
@@ -488,6 +549,9 @@ export default function App() {
               ? p1ExtractorRef.current.calibrated && p2ExtractorRef.current.calibrated
               : p1ExtractorRef.current.calibrated;
             if (ready) {
+              if (!isDual && playerLockEnabledRef.current && p1Lm && !p1LockerRef.current.isLocked) {
+                p1LockerRef.current.enrollFromVideo(video, p1Lm, true);
+              }
               if (pendingTutorialAfterCalibRef.current) {
                 pendingTutorialAfterCalibRef.current = false;
                 setPhase('tutorial');
@@ -528,11 +592,12 @@ export default function App() {
                 isDual,
                 p2Lm,
                 p2Adv === null,
+                ignoredPoses,
               );
             }
           }
 
-          const telemetryGap = curPhase === 'calibrating' ? 110 : 280;
+          const telemetryGap = curPhase === 'calibrating' ? 110 : 250;
           if (nowMs - lastTelemetryPushRef.current > telemetryGap) {
             lastTelemetryPushRef.current = nowMs;
             const tr = trackerRef.current;
@@ -558,6 +623,7 @@ export default function App() {
               latencyMs: tr?.latencyMs ?? 0,
               backend: tr?.backend ?? 'none',
               modelTier: tr?.modelTier ?? poseModelTier,
+              lockStatus,
             });
           }
         },
@@ -616,6 +682,9 @@ export default function App() {
     const aspect = video && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
     const [p1Lm, p2Lm] = latestPosesRef.current;
     p1ExtractorRef.current.forceCalibrate(p1Lm, aspect);
+    if (playerCount === 1 && playerLockEnabledRef.current && video && p1Lm) {
+      p1LockerRef.current.enrollFromVideo(video, p1Lm, true);
+    }
     if (playerCount === 2) p2ExtractorRef.current.forceCalibrate(p2Lm, aspect);
     if (pendingTutorialAfterCalibRef.current) {
       pendingTutorialAfterCalibRef.current = false;
@@ -631,6 +700,30 @@ export default function App() {
     const [p1Lm, p2Lm] = latestPosesRef.current;
     p1ExtractorRef.current.forceCalibrate(p1Lm, aspect);
     if (playerCountRef.current === 2) p2ExtractorRef.current.forceCalibrate(p2Lm, aspect);
+  }, []);
+
+  /** Explicitly switch locked player ("换人重锁") to whoever is currently centered in front of the camera. */
+  const relockCurrentPlayer = useCallback(() => {
+    const video = videoRef.current;
+    const raw = latestRawPosesRef.current;
+    if (!video || raw.length === 0) {
+      p1LockerRef.current.reset();
+      return;
+    }
+    // Pick the person closest to the horizontal center of the camera
+    let best = raw[0];
+    let bestDist = Infinity;
+    for (const lm of raw) {
+      if (!lm[11] || !lm[12]) continue;
+      const dist = Math.abs((lm[11].x + lm[12].x) / 2 - 0.5);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = lm;
+      }
+    }
+    p1LockerRef.current.enrollFromVideo(video, best, true);
+    const aspect = video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
+    p1ExtractorRef.current.forceCalibrate(best, aspect);
   }, []);
 
   const startWithKeyboard = useCallback(() => {
@@ -898,6 +991,32 @@ export default function App() {
 
       {/* Top-Right Global Utility Bar (Lobby / Running) */}
       <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
+        {!isDual && (
+          <button
+            type="button"
+            onClick={() => setPlayerLockEnabled((v) => !v)}
+            className={`flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-bold shadow-lg transition cursor-pointer ${
+              playerLockEnabled
+                ? 'bg-emerald-700/85 hover:bg-emerald-600 border-emerald-300/60 text-white'
+                : 'bg-slate-950/80 hover:bg-slate-900 border-white/20 text-slate-300'
+            }`}
+            title="防抢号锁定：锁定当前玩家衣着与体型特征，中途离场喝水也不会被他人接管"
+          >
+            {playerLockEnabled ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+            <span className="hidden md:inline">{playerLockEnabled ? '锁定本人' : '未锁人'}</span>
+          </button>
+        )}
+        {!isDual && playerLockEnabled && controlMode === 'camera' && (phase === 'running' || phase === 'tutorial') && (
+          <button
+            type="button"
+            onClick={relockCurrentPlayer}
+            className="flex items-center gap-1 px-2.5 py-2 rounded-xl bg-amber-600/85 hover:bg-amber-500 border border-amber-300/60 text-white text-xs font-bold shadow-lg transition cursor-pointer"
+            title="手动换人：将锁定目标切换为当前站在镜头中央的玩家"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">换人重锁</span>
+          </button>
+        )}
         {controlMode === 'camera' && (phase === 'running' || phase === 'tutorial') && (
           <button
             type="button"

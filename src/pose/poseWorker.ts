@@ -234,7 +234,7 @@ function computeMinIntervalMs(): number {
 }
 
 function getInputMaxWidth(): number {
-  if (configuredNumPoses === 2) return activeModelTier === 'full' ? 480 : 384;
+  if (configuredNumPoses >= 2) return activeModelTier === 'full' ? 448 : 352;
   return activeModelTier === 'full' ? 384 : 288;
 }
 
@@ -336,7 +336,8 @@ self.onmessage = async (event: MessageEvent) => {
   }
 
   if (data.type === 'set-num-poses') {
-    const nextNum = data.numPoses === 2 ? 2 : 1;
+    const raw = Number(data.numPoses) || 1;
+    const nextNum = Math.max(1, Math.min(3, Math.round(raw)));
     if (nextNum !== configuredNumPoses) {
       configuredNumPoses = nextNum;
       await ensureInit();

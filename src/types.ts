@@ -168,6 +168,12 @@ export interface PoseTelemetry {
   latencyMs: number;
   backend: 'direct-gpu' | 'worker-gpu' | 'worker-cpu' | 'none';
   modelTier: PoseModelTier;
+  lockStatus: {
+    locked: boolean;
+    present: boolean;
+    bystanderCount: number;
+    statusText: 'locked' | 'waiting' | 'hijack-blocked' | 'unlocked';
+  };
 }
 
 export interface CalloutEvent {
