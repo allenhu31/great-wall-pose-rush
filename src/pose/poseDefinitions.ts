@@ -6,6 +6,7 @@ import type {
   PoseVerdict,
   StickFigure,
   Vec2Tuple,
+  WorldArmHint,
 } from '../types';
 
 /** Shoulder shrug compensation constant (when raising arms overhead, shoulders naturally lift). */
@@ -236,8 +237,39 @@ export function compensatedShoulderY(fig: StickFigure): number {
   return (fig.s[0][1] + fig.s[1][1]) / 2 - shrug;
 }
 
-/** Measures wrist-to-target distance in a torso-rotated frame against all accepted equivalent arm poses. */
-function armPoseError(fig: StickFigure, side: 0 | 1, spec: ArmSpec, tilt: number): number {
+/** Measures wrist-to-target distance in both 2D torso-rotated & 3D metric world space. */
+function evalArmKeyError(
+  localX: number,
+  localY: number,
+  elLocalX: number,
+  elLocalY: number,
+  key: ArmPoseKey,
+): number {
+  const distTo = (pt: Vec2Tuple) => Math.hypot(localX - pt[0], localY - pt[1]);
+  let err = Math.min(distTo(ARM_TARGETS[key][1]), distTo((WALL_ARM_TARGETS[key] ?? ARM_TARGETS[key])[1]));
+  // Anatomical 90°-bent elbow assist for ROBOT DANCE ('hang' / 'flex') & SUPERSTRONG
+  if (key === 'hang' && elLocalX > 0.3 && elLocalY > -0.5 && localY < elLocalY - 0.22 && localX > 0.2) {
+    err = Math.min(err, 0.42);
+  } else if (
+    key === 'flex' &&
+    elLocalX > 0.3 &&
+    elLocalY > -0.45 &&
+    elLocalY < 0.85 &&
+    localY > elLocalY + 0.25 &&
+    localX > 0.05
+  ) {
+    err = Math.min(err, 0.42);
+  }
+  return err;
+}
+
+function armPoseError(
+  fig: StickFigure,
+  side: 0 | 1,
+  spec: ArmSpec,
+  tilt: number,
+  worldArm?: WorldArmHint,
+): number {
   const dx = fig.w[side][0] - fig.s[side][0];
   const dy = fig.w[side][1] - fig.s[side][1];
   const edx = fig.e[side][0] - fig.s[side][0];
@@ -250,35 +282,26 @@ function armPoseError(fig: StickFigure, side: 0 | 1, spec: ArmSpec, tilt: number
   const elLocalX = (edx * cos + edy * sin) * sign;
   const elLocalY = edy * cos - edx * sin;
 
-  const distTo = (pt: Vec2Tuple) => Math.hypot(localX - pt[0], localY - pt[1]);
-  const errKey = (key: ArmPoseKey) => {
-    let err = Math.min(distTo(ARM_TARGETS[key][1]), distTo((WALL_ARM_TARGETS[key] ?? ARM_TARGETS[key])[1]));
-    // Anatomical 90°-bent elbow assist for ROBOT DANCE ('hang' / 'flex') & SUPERSTRONG:
-    // accommodates natural human forearm lengths & camera foreshortening!
-    if (key === 'hang' && elLocalX > 0.3 && elLocalY > -0.5 && localY < elLocalY - 0.22 && localX > 0.2) {
-      err = Math.min(err, 0.42);
-    } else if (
-      key === 'flex' &&
-      elLocalX > 0.3 &&
-      elLocalY > -0.45 &&
-      elLocalY < 0.85 &&
-      localY > elLocalY + 0.25 &&
-      localX > 0.05
-    ) {
-      err = Math.min(err, 0.42);
-    }
-    return err;
+  const evalSpec = (lx: number, ly: number, elx: number, ely: number): number => {
+    if (!Array.isArray(spec)) return evalArmKeyError(lx, ly, elx, ely, spec);
+    let best = Infinity;
+    for (const k of spec) best = Math.min(best, evalArmKeyError(lx, ly, elx, ely, k));
+    return best;
   };
 
-  if (!Array.isArray(spec)) return errKey(spec);
-  let best = Infinity;
-  for (const k of spec) best = Math.min(best, errKey(k));
+  let best = evalSpec(localX, localY, elLocalX, elLocalY);
+  // Fuse 3D metric worldLandmarks arm vector (immune to 2D perspective foreshortening!)
+  if (worldArm?.valid) {
+    const err3d = evalSpec(worldArm.wx, worldArm.wy, worldArm.ex, worldArm.ey) * 1.04;
+    if (err3d < best) best = err3d;
+  }
   return best;
 }
 
 /**
  * Exact Pose Rush pose evaluation:
- * - Evaluates squat/duck depth, sidestep lean, and arm vectors in both world & tilted frames
+ * - Evaluates squat/duck depth (fused with real hip drop when visible), sidestep lean,
+ *   and arm vectors in 2D world, 2D tilted, and 3D metric worldLandmarks frames
  * - Applies sticky hysteresis (±0.15) once matched so poses don't flicker
  */
 export function evaluatePoseMatch(
@@ -286,13 +309,19 @@ export function evaluatePoseMatch(
   fig: StickFigure,
   verdict: PoseVerdict,
   homeOffsetX = 0,
+  worldArms?: [WorldArmHint, WorldArmHint],
+  realHipDrop: number | null = null,
 ): boolean {
   const [ls, rs] = fig.s;
   const tilt = clamp(Math.atan2(rs[1] - ls[1], rs[0] - ls[0]), -0.8, 0.8);
   const lean = (ls[0] + rs[0]) / 2;
   const hipLean = lean + 2.9 * Math.sin(tilt);
-  const drop = -compensatedShoulderY(fig);
-  const hipDrop = drop - 1.45 * (1 - Math.cos(tilt));
+  const shoulderDrop = -compensatedShoulderY(fig);
+  const effectiveSquatDrop =
+    realHipDrop !== null ? Math.max(shoulderDrop, realHipDrop * 0.95) : shoulderDrop;
+  const standingDrop = shoulderDrop - 1.45 * (1 - Math.cos(tilt));
+  const effectiveStandingDrop =
+    realHipDrop !== null ? Math.min(standingDrop, realHipDrop + 0.12) : standingDrop;
 
   const duckTarget = pose.duck ?? 0;
   const leanTarget = pose.lean ?? 0;
@@ -301,15 +330,15 @@ export function evaluatePoseMatch(
   const heightOk =
     !!pose.jump ||
     (duckTarget >= 0.9
-      ? drop >= 0.38 - hyst
+      ? effectiveSquatDrop >= 0.36 - hyst
       : duckTarget > 0
-        ? drop >= 0.2 - hyst
-        : hipDrop <= 0.68 + hyst);
+        ? effectiveSquatDrop >= 0.18 - hyst
+        : effectiveStandingDrop <= 0.68 + hyst);
 
   const sideOk = leanTarget
     ? Math.max(leanTarget * lean, leanTarget * hipLean, leanTarget * (lean - homeOffsetX)) >=
-      0.88 - hyst
-    : Math.min(Math.abs(lean), Math.abs(hipLean)) <= 1.65 + hyst;
+      0.86 - hyst
+    : Math.min(Math.abs(lean), Math.abs(hipLean)) <= 1.68 + hyst;
 
   verdict.body = heightOk && sideOk;
 
@@ -317,8 +346,9 @@ export function evaluatePoseMatch(
   let tiltedArmsOk = true;
   for (const side of [0, 1] as const) {
     const tol = 0.78 + (verdict.arms[side] ? 0.15 : 0);
-    const wOk = !pose.arms || armPoseError(fig, side, pose.arms[side], 0) < tol;
-    const tOk = !pose.arms || armPoseError(fig, side, pose.arms[side], tilt) < tol;
+    const wa = worldArms?.[side];
+    const wOk = !pose.arms || armPoseError(fig, side, pose.arms[side], 0, wa) < tol;
+    const tOk = !pose.arms || armPoseError(fig, side, pose.arms[side], tilt, wa) < tol;
     verdict.arms[side] = pose.arms ? wOk || tOk : verdict.body;
     worldArmsOk = worldArmsOk && wOk;
     tiltedArmsOk = tiltedArmsOk && tOk;

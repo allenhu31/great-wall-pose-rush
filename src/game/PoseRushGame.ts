@@ -15,6 +15,7 @@ import {
   ALL_POSES,
   EASY_POSES,
   FINALE_POSE,
+  GROUND_Y_UNITS,
   MARCH_SEQUENCES,
   NEUTRAL_FIGURE,
   POSE_HINTS,
@@ -1101,7 +1102,14 @@ export class PoseRushGame {
     const matchedNow =
       !!frontWall &&
       jointsOk &&
-      evaluatePoseMatch(frontWall.pose, this.rawBody, this.verdict, this.homeDriftX);
+      evaluatePoseMatch(
+        frontWall.pose,
+        this.rawBody,
+        this.verdict,
+        this.homeDriftX,
+        this.input.camera && !isDemo ? this.input.worldArms : undefined,
+        this.input.camera && !isDemo ? this.input.hipDrop : null,
+      );
 
     if (!frontWall || !jointsOk) {
       this.verdict.body = false;
@@ -1201,13 +1209,42 @@ export class PoseRushGame {
       this.pullState,
     );
 
-    // Smoothly blend legs into textbook pose legs when matched, or tucked when airborne!
+    // Smoothly blend legs:
+    // - When locked into a wall pose (`fullyGood`), snap cleanly into the wall cutout's textbook legs.
+    // - Otherwise, if real lower-body landmarks (hips/knees/ankles) are tracked in camera, blend REAL legs live!
     const shMidX = (pulled.s[0][0] + pulled.s[1][0]) / 2;
     const shMidY = (pulled.s[0][1] + pulled.s[1][1]) / 2;
     const legStyle = fullyGood && frontWall ? frontWall.pose.legs ?? 'stand' : shMidY > 0.18 ? 'tuck' : 'stand';
     const targetLegs = computeLegs(shMidX, shMidY, legStyle, frontWall?.pose.flip ? -1 : 1);
 
-    const smooth = Math.min(1, 26 * dt);
+    if (this.input.camera && !isDemo && isLiveControl && this.input.hasLowerBody && !fullyGood) {
+      const j = this.input.joints;
+      const realBlend = 0.82 * (1 - this.pullState.drawnIn * 0.7);
+      for (const side of [0, 1] as const) {
+        if (j.hips[side].seen) {
+          targetLegs.h[side][0] = THREE.MathUtils.lerp(targetLegs.h[side][0], this.rawBody.h[side][0], realBlend * 0.8);
+          targetLegs.h[side][1] = THREE.MathUtils.lerp(targetLegs.h[side][1], this.rawBody.h[side][1], realBlend * 0.75);
+        }
+        if (j.knees[side].seen) {
+          targetLegs.k[side][0] = THREE.MathUtils.lerp(targetLegs.k[side][0], this.rawBody.k[side][0], realBlend);
+          targetLegs.k[side][1] = THREE.MathUtils.lerp(
+            targetLegs.k[side][1],
+            Math.max(GROUND_Y_UNITS + 0.35, this.rawBody.k[side][1]),
+            realBlend,
+          );
+        }
+        if (j.ankles[side].seen) {
+          targetLegs.f[side][0] = THREE.MathUtils.lerp(targetLegs.f[side][0], this.rawBody.f[side][0], realBlend);
+          targetLegs.f[side][1] = THREE.MathUtils.lerp(
+            targetLegs.f[side][1],
+            Math.max(GROUND_Y_UNITS, this.rawBody.f[side][1]),
+            realBlend,
+          );
+        }
+      }
+    }
+
+    const smooth = Math.min(1, 32 * dt);
     const easePt = (dst: [number, number], src: [number, number]) => {
       dst[0] += (src[0] - dst[0]) * smooth;
       dst[1] += (src[1] - dst[1]) * smooth;
@@ -1275,10 +1312,30 @@ export class PoseRushGame {
       this.rawBody.head = [lean, duck + 0.75];
     }
 
+    // Real lower-body joint mapping (hips, knees, ankles) when visible in webcam frame!
+    for (const side of [0, 1] as const) {
+      const sign = side ? 1 : -1;
+      if (j.hips[side].seen) {
+        this.rawBody.h[side] = [j.hips[side].x, j.hips[side].y];
+      } else {
+        this.rawBody.h[side] = [lean + 0.3 * sign, duck - 1.08];
+      }
+      if (j.knees[side].seen) {
+        this.rawBody.k[side] = [j.knees[side].x, j.knees[side].y];
+      } else {
+        this.rawBody.k[side] = [this.rawBody.h[side][0] + 0.12 * sign, (this.rawBody.h[side][1] + GROUND_Y_UNITS) / 2];
+      }
+      if (j.ankles[side].seen) {
+        this.rawBody.f[side] = [j.ankles[side].x, j.ankles[side].y];
+      } else {
+        this.rawBody.f[side] = [this.rawBody.k[side][0] + 0.08 * sign, GROUND_Y_UNITS];
+      }
+    }
+
     // Amplify horizontal sidestep shift slightly (matching Pose Rush `+= f` feel!)
     const shMidX = (this.rawBody.s[0][0] + this.rawBody.s[1][0]) / 2;
     this.rawBody.head[0] += shMidX * 0.75;
-    for (const part of ['s', 'e', 'w'] as const) {
+    for (const part of ['s', 'e', 'w', 'h', 'k', 'f'] as const) {
       this.rawBody[part][0][0] += shMidX * 0.75;
       this.rawBody[part][1][0] += shMidX * 0.75;
     }

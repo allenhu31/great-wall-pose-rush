@@ -60,6 +60,7 @@ import type {
   NormalizedLandmark,
   PlayerBodyInput,
   PlayerCount,
+  PoseModelTier,
   PoseTelemetry,
 } from './types';
 
@@ -91,12 +92,13 @@ const INITIAL_STATS: GameStats = {
 };
 
 const INITIAL_TELEMETRY: PoseTelemetry = {
-  p1: { calibrated: false, calibrationProgress: 0, advice: 'head', matched: false },
-  p2: { calibrated: false, calibrationProgress: 0, advice: 'head', matched: false },
+  p1: { calibrated: false, calibrationProgress: 0, advice: 'head', matched: false, trackedJoints: 0, fullBody: false },
+  p2: { calibrated: false, calibrationProgress: 0, advice: 'head', matched: false, trackedJoints: 0, fullBody: false },
   pauseHoldProgress: 0,
   fps: 0,
   latencyMs: 0,
   backend: 'none',
+  modelTier: 'full',
 };
 
 const DEFAULT_CHAR = (playerId: 1 | 2): CharacterInfo => ({
@@ -148,6 +150,10 @@ export default function App() {
   const [turboMode, setTurboMode] = useState<boolean>(() => {
     if (typeof navigator === 'undefined') return false;
     return /macintosh|mac os x/i.test(navigator.userAgent);
+  });
+  const [poseModelTier, setPoseModelTier] = useState<PoseModelTier>(() => {
+    if (typeof navigator === 'undefined') return 'full';
+    return /macintosh|mac os x/i.test(navigator.userAgent) ? 'lite' : 'full';
   });
   const [bgmIndex, setBgmIndex] = useState<number>(0);
 
@@ -312,10 +318,16 @@ export default function App() {
       if (!trackerRef.current) {
         trackerRef.current = new PoseTracker();
       }
-      trackerRef.current.initWorker().catch(() => {});
+      trackerRef.current.initWorker(poseModelTier).catch(() => {});
     }, 1200);
     return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Dynamically switch Full (33-point high precision) / Lite (power-saving) model tier in worker
+  useEffect(() => {
+    trackerRef.current?.setModelTier(poseModelTier);
+  }, [poseModelTier]);
 
   // Keep game durations & mute synced
   useEffect(() => {
@@ -440,100 +452,122 @@ export default function App() {
     }
 
     try {
-      await trackerRef.current.startCamera(video, activeCount, (poses, nowMs) => {
-        const aspect = video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
-        const isDual = playerCountRef.current === 2;
-        const [p1Lm, p2Lm] = isDual ? assignTwoPlayerPoses(poses) : [poses[0] ?? null, null];
-        latestPosesRef.current = [p1Lm, p2Lm];
+      await trackerRef.current.startCamera(
+        video,
+        activeCount,
+        (poses, worldPoses, nowMs) => {
+          const aspect = video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
+          const isDual = playerCountRef.current === 2;
+          const assigned = isDual
+            ? assignTwoPlayerPoses(poses, worldPoses)
+            : {
+                screen: [poses[0] ?? null, null] as [NormalizedLandmark[] | null, NormalizedLandmark[] | null],
+                world: [worldPoses[0] ?? null, null] as [NormalizedLandmark[] | null, NormalizedLandmark[] | null],
+              };
+          const [p1Lm, p2Lm] = assigned.screen;
+          const [p1World, p2World] = assigned.world;
+          latestPosesRef.current = [p1Lm, p2Lm];
 
-        const curPhase = phaseRef.current;
-        const p1Adv = p1AdvisorRef.current.update(p1Lm, aspect, nowMs);
-        const p2Adv = isDual ? p2AdvisorRef.current.update(p2Lm, aspect, nowMs) : null;
+          const curPhase = phaseRef.current;
+          const p1Adv = p1AdvisorRef.current.update(p1Lm, aspect, nowMs);
+          const p2Adv = isDual ? p2AdvisorRef.current.update(p2Lm, aspect, nowMs) : null;
 
-        let p1Prog = p1ExtractorRef.current.calibrated ? 1 : 0;
-        let p2Prog = p2ExtractorRef.current.calibrated ? 1 : 0;
+          let p1Prog = p1ExtractorRef.current.calibrated ? 1 : 0;
+          let p2Prog = p2ExtractorRef.current.calibrated ? 1 : 0;
 
-        if (curPhase === 'calibrating') {
-          p1Prog = p1ExtractorRef.current.calibrate(p1Lm, aspect, p1Adv === null);
-          p2Prog = isDual ? p2ExtractorRef.current.calibrate(p2Lm, aspect, p2Adv === null) : 1;
+          if (curPhase === 'calibrating') {
+            p1Prog = p1ExtractorRef.current.calibrate(p1Lm, aspect, p1Adv === null);
+            p2Prog = isDual ? p2ExtractorRef.current.calibrate(p2Lm, aspect, p2Adv === null) : 1;
 
-          const ready = isDual
-            ? p1ExtractorRef.current.calibrated && p2ExtractorRef.current.calibrated
-            : p1ExtractorRef.current.calibrated;
-          if (ready) {
-            if (pendingTutorialAfterCalibRef.current) {
-              pendingTutorialAfterCalibRef.current = false;
-              setPhase('tutorial');
-            } else {
-              beginCountdown();
+            // Count live joints during calibration for preview
+            p1InputRef.current.visibleLandmarkCount = p1Lm
+              ? p1Lm.filter((pt) => (pt.visibility ?? 1) >= 0.45 && pt.x >= 0 && pt.x <= 1 && pt.y >= 0 && pt.y <= 1).length
+              : 0;
+
+            const ready = isDual
+              ? p1ExtractorRef.current.calibrated && p2ExtractorRef.current.calibrated
+              : p1ExtractorRef.current.calibrated;
+            if (ready) {
+              if (pendingTutorialAfterCalibRef.current) {
+                pendingTutorialAfterCalibRef.current = false;
+                setPhase('tutorial');
+              } else {
+                beginCountdown();
+              }
+            }
+          } else if (curPhase === 'running' || curPhase === 'countdown' || curPhase === 'tutorial') {
+            p1ExtractorRef.current.update(p1Lm, p1InputRef.current, aspect, nowMs, p1World);
+            p1GameRef.current?.setInput(p1InputRef.current);
+            if (isDual) {
+              p2ExtractorRef.current.update(p2Lm, p2InputRef.current, aspect, nowMs, p2World);
+              p2GameRef.current?.setInput(p2InputRef.current);
             }
           }
-        } else if (curPhase === 'running' || curPhase === 'countdown' || curPhase === 'tutorial') {
-          p1ExtractorRef.current.update(p1Lm, p1InputRef.current, aspect, nowMs);
-          p1GameRef.current?.setInput(p1InputRef.current);
-          if (isDual) {
-            p2ExtractorRef.current.update(p2Lm, p2InputRef.current, aspect, nowMs);
-            p2GameRef.current?.setInput(p2InputRef.current);
+
+          const pauseProg = pauseDetectorRef.current.update(
+            p1Lm,
+            nowMs,
+            curPhase === 'running' && controlModeRef.current === 'camera',
+          );
+          if (pauseProg >= 1 && curPhase === 'running') {
+            pauseDetectorRef.current.reset();
+            setPhase('paused');
           }
-        }
 
-        const pauseProg = pauseDetectorRef.current.update(
-          p1Lm,
-          nowMs,
-          curPhase === 'running' && controlModeRef.current === 'camera',
-        );
-        if (pauseProg >= 1 && curPhase === 'running') {
-          pauseDetectorRef.current.reset();
-          setPhase('paused');
-        }
-
-        if (canvasRef.current) {
-          // Full rate during calibration, throttled ~12fps during play to keep main thread silky smooth
-          const drawGap = curPhase === 'calibrating' ? 30 : 85;
-          if (nowMs - lastOverlayDrawRef.current >= drawGap) {
-            lastOverlayDrawRef.current = nowMs;
-            drawPoseOverlay(
-              canvasRef.current,
-              video,
-              p1Lm,
-              curPhase === 'calibrating',
-              p1Adv === null,
-              isDual,
-              p2Lm,
-              p2Adv === null,
-            );
+          if (canvasRef.current) {
+            // Smooth ~20fps full-skeleton overlay during play & full rate during calibration
+            const drawGap = curPhase === 'calibrating' ? 30 : 48;
+            if (nowMs - lastOverlayDrawRef.current >= drawGap) {
+              lastOverlayDrawRef.current = nowMs;
+              drawPoseOverlay(
+                canvasRef.current,
+                video,
+                p1Lm,
+                curPhase === 'calibrating',
+                p1Adv === null,
+                isDual,
+                p2Lm,
+                p2Adv === null,
+              );
+            }
           }
-        }
 
-        const telemetryGap = curPhase === 'calibrating' ? 110 : 320;
-        if (nowMs - lastTelemetryPushRef.current > telemetryGap) {
-          lastTelemetryPushRef.current = nowMs;
-          const tr = trackerRef.current;
-          setTelemetry({
-            p1: {
-              calibrated: p1ExtractorRef.current.calibrated,
-              calibrationProgress: p1Prog,
-              advice: p1Adv,
-              matched: p1VerdictAllRef.current,
-            },
-            p2: {
-              calibrated: p2ExtractorRef.current.calibrated,
-              calibrationProgress: p2Prog,
-              advice: p2Adv,
-              matched: p2VerdictAllRef.current,
-            },
-            pauseHoldProgress: pauseProg,
-            fps: tr?.fps ?? 0,
-            latencyMs: tr?.latencyMs ?? 0,
-            backend: tr?.backend ?? 'none',
-          });
-        }
-      });
+          const telemetryGap = curPhase === 'calibrating' ? 110 : 280;
+          if (nowMs - lastTelemetryPushRef.current > telemetryGap) {
+            lastTelemetryPushRef.current = nowMs;
+            const tr = trackerRef.current;
+            setTelemetry({
+              p1: {
+                calibrated: p1ExtractorRef.current.calibrated,
+                calibrationProgress: p1Prog,
+                advice: p1Adv,
+                matched: p1VerdictAllRef.current,
+                trackedJoints: p1InputRef.current.visibleLandmarkCount,
+                fullBody: p1InputRef.current.hasLowerBody,
+              },
+              p2: {
+                calibrated: p2ExtractorRef.current.calibrated,
+                calibrationProgress: p2Prog,
+                advice: p2Adv,
+                matched: p2VerdictAllRef.current,
+                trackedJoints: p2InputRef.current.visibleLandmarkCount,
+                fullBody: p2InputRef.current.hasLowerBody,
+              },
+              pauseHoldProgress: pauseProg,
+              fps: tr?.fps ?? 0,
+              latencyMs: tr?.latencyMs ?? 0,
+              backend: tr?.backend ?? 'none',
+              modelTier: tr?.modelTier ?? poseModelTier,
+            });
+          }
+        },
+        poseModelTier,
+      );
       setCameraReady(true);
     } catch (err) {
       setCameraError(err instanceof Error ? err.message : '无法打开摄像头，请检查权限设置。');
     }
-  }, [playerCount, beginCountdown]);
+  }, [playerCount, beginCountdown, poseModelTier]);
 
   const startWithCamera = useCallback(() => {
     pendingTutorialAfterCalibRef.current = false;
@@ -908,6 +942,19 @@ export default function App() {
             <Pause className="w-4 h-4" />
           </button>
         )}
+        <button
+          type="button"
+          onClick={() => setPoseModelTier((t) => (t === 'full' ? 'lite' : 'full'))}
+          className={`flex items-center gap-1 px-2.5 py-2 rounded-xl border text-xs font-bold shadow-lg transition cursor-pointer ${
+            poseModelTier === 'full'
+              ? 'bg-sky-600/85 hover:bg-sky-500 border-sky-300/60 text-white'
+              : 'bg-slate-950/80 hover:bg-slate-900 border-amber-300/35 text-amber-100'
+          }`}
+          title="切换 AI 体感识别精度：Full 高精度33点（更灵敏准确） / Lite 轻量省电（老电脑推荐）"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">{poseModelTier === 'full' ? '高精度33点' : '轻量识别'}</span>
+        </button>
         <button
           type="button"
           onClick={() => setTurboMode((v) => !v)}

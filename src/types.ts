@@ -2,6 +2,8 @@ export type PlayerCount = 1 | 2;
 
 export type ControlMode = 'camera' | 'keyboard';
 
+export type PoseModelTier = 'full' | 'lite';
+
 export type GamePhase =
   | 'lobby'
   | 'calibrating'
@@ -98,10 +100,20 @@ export interface JointPoint {
   seen: boolean;
 }
 
+export interface WorldArmHint {
+  ex: number;
+  ey: number;
+  wx: number;
+  wy: number;
+  valid: boolean;
+}
+
 export interface PlayerBodyInput {
   camera: boolean;
   lean: number;
   duck: number;
+  /** Optional real hip-based drop (shoulder-width units) when hips 23/24 are clearly tracked. */
+  hipDrop: number | null;
   holdLow: boolean;
   /** Keyboard/debug helper: strike current target pose automatically */
   autoStrike: boolean;
@@ -109,11 +121,20 @@ export interface PlayerBodyInput {
   keyJump: boolean;
   /** Keyboard/debug helper: reach hands up/side to catch kite stars */
   keyCatch: boolean;
+  /** True when knees/ankles are clearly visible in webcam frame for real-leg tracking. */
+  hasLowerBody: boolean;
+  /** Number of visible landmarks out of 33 for live UI telemetry. */
+  visibleLandmarkCount: number;
+  /** 3D metric worldLandmarks arm vectors (normalized by 3D shoulder width) to resist foreshortening. */
+  worldArms: [WorldArmHint, WorldArmHint];
   joints: {
     head: JointPoint;
     shoulders: [JointPoint, JointPoint];
     elbows: [JointPoint, JointPoint];
     wrists: [JointPoint, JointPoint];
+    hips: [JointPoint, JointPoint];
+    knees: [JointPoint, JointPoint];
+    ankles: [JointPoint, JointPoint];
   };
 }
 
@@ -135,6 +156,8 @@ export interface PlayerPoseStatus {
   calibrationProgress: number;
   advice: FramingAdvice;
   matched: boolean;
+  trackedJoints: number;
+  fullBody: boolean;
 }
 
 export interface PoseTelemetry {
@@ -144,6 +167,7 @@ export interface PoseTelemetry {
   fps: number;
   latencyMs: number;
   backend: 'direct-gpu' | 'worker-gpu' | 'worker-cpu' | 'none';
+  modelTier: PoseModelTier;
 }
 
 export interface CalloutEvent {

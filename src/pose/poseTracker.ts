@@ -1,6 +1,10 @@
-import type { NormalizedLandmark, PlayerCount } from '../types';
+import type { NormalizedLandmark, PlayerCount, PoseModelTier } from '../types';
 
-export type MultiPoseCallback = (poses: NormalizedLandmark[][], nowMs: number) => void;
+export type MultiPoseCallback = (
+  poses: NormalizedLandmark[][],
+  worldPoses: NormalizedLandmark[][],
+  nowMs: number,
+) => void;
 
 type MediaStreamTrackProcessorCtor = new (init: {
   track: MediaStreamTrack;
@@ -22,12 +26,15 @@ export class PoseTracker {
   private readyPromise: Promise<void> | null = null;
   private poseTimestamps: number[] = [];
   private activeNumPoses: PlayerCount = 1;
+  private desiredTier: PoseModelTier = 'full';
 
   backend: 'direct-gpu' | 'worker-gpu' | 'worker-cpu' | 'none' = 'none';
+  modelTier: PoseModelTier = 'full';
   fps = 0;
   latencyMs = 0;
 
-  initWorker(): Promise<void> {
+  initWorker(tier?: PoseModelTier): Promise<void> {
+    if (tier) this.desiredTier = tier;
     if (this.readyPromise) return this.readyPromise;
     this.readyPromise = new Promise((resolve, reject) => {
       try {
@@ -37,6 +44,7 @@ export class PoseTracker {
           const data = ev.data;
           if (data?.type === 'ready') {
             this.backend = data.backend ?? 'worker-gpu';
+            this.modelTier = data.modelTier === 'lite' ? 'lite' : 'full';
             w.onmessage = (e) => this.handleWorkerMessage(e);
             resolve();
           } else if (data?.type === 'error') {
@@ -46,7 +54,7 @@ export class PoseTracker {
         w.onmessage = onFirst;
         w.onerror = (err) => reject(err);
         const appBaseUrl = new URL(import.meta.env.BASE_URL, window.location.href).href;
-        w.postMessage({ type: 'init', appBaseUrl });
+        w.postMessage({ type: 'init', appBaseUrl, modelTier: this.desiredTier });
       } catch (err) {
         reject(err);
       }
@@ -54,11 +62,28 @@ export class PoseTracker {
     return this.readyPromise;
   }
 
+  setModelTier(tier: PoseModelTier): void {
+    this.desiredTier = tier;
+    if (this.worker) {
+      this.worker.postMessage({ type: 'set-model-tier', modelTier: tier });
+    }
+  }
+
   private handleWorkerMessage(ev: MessageEvent): void {
     const data = ev.data;
+    if (data?.type === 'ready') {
+      this.backend = data.backend ?? this.backend;
+      if (data.modelTier === 'full' || data.modelTier === 'lite') {
+        this.modelTier = data.modelTier;
+      }
+      return;
+    }
     if (data?.type === 'direct-started') {
       this.directActive = true;
       this.backend = data.backend ?? 'direct-gpu';
+      if (data.modelTier === 'full' || data.modelTier === 'lite') {
+        this.modelTier = data.modelTier;
+      }
       return;
     }
     if (data?.type === 'direct-failed') {
@@ -73,6 +98,9 @@ export class PoseTracker {
       const sentAt = typeof data.time === 'number' ? data.time : now;
       const rawLat = Math.max(0, Math.min(250, now - sentAt));
       this.latencyMs = this.latencyMs ? this.latencyMs * 0.75 + rawLat * 0.25 : rawLat;
+      if (data.modelTier === 'full' || data.modelTier === 'lite') {
+        this.modelTier = data.modelTier;
+      }
 
       this.poseTimestamps.push(now);
       while (this.poseTimestamps.length > 0 && now - this.poseTimestamps[0] > 1000) {
@@ -80,7 +108,8 @@ export class PoseTracker {
       }
       this.fps = this.poseTimestamps.length;
       const poses: NormalizedLandmark[][] = Array.isArray(data.poses) ? data.poses : [];
-      this.onPoses(poses, now);
+      const worldPoses: NormalizedLandmark[][] = Array.isArray(data.worldPoses) ? data.worldPoses : [];
+      this.onPoses(poses, worldPoses, now);
     } else if (data?.type === 'error') {
       this.busy = false;
     }
@@ -90,19 +119,25 @@ export class PoseTracker {
     videoEl: HTMLVideoElement,
     numPoses: PlayerCount,
     onPoses: MultiPoseCallback,
+    tier?: PoseModelTier,
   ): Promise<void> {
     this.stop();
     this.video = videoEl;
     this.onPoses = onPoses;
     this.activeNumPoses = numPoses;
+    if (tier) {
+      this.desiredTier = tier;
+      if (this.worker) this.worker.postMessage({ type: 'set-model-tier', modelTier: tier });
+    }
 
-    const idealW = numPoses === 2 ? 480 : 320;
-    const idealH = numPoses === 2 ? 360 : 240;
-    const maxW = numPoses === 2 ? 640 : 480;
-    const maxH = numPoses === 2 ? 480 : 360;
+    // Higher crisp capture resolution (480x360 for 1P, 640x480 for 2P) for accurate 33-point full-body tracking
+    const idealW = numPoses === 2 ? 640 : 480;
+    const idealH = numPoses === 2 ? 480 : 360;
+    const maxW = 640;
+    const maxH = 480;
 
     const [, stream] = await Promise.all([
-      this.initWorker(),
+      this.initWorker(this.desiredTier),
       navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: 'user',
@@ -152,6 +187,11 @@ export class PoseTracker {
     this.startFallbackPump();
   }
 
+  private getFallbackIntervalMs(): number {
+    if (this.backend === 'worker-cpu') return 50;
+    return this.latencyMs > 0 && this.latencyMs < 20 ? 32 : 42;
+  }
+
   private startFallbackPump(): void {
     const videoEl = this.video;
     if (!videoEl || this.stopped) return;
@@ -163,8 +203,7 @@ export class PoseTracker {
       const onFrame = (now: number) => {
         if (this.stopped || this.directActive) return;
         this.vfcId = vid.requestVideoFrameCallback!(onFrame);
-        // Pace fallback capture (~21fps) so Mac Safari main thread stays free for 60fps WebGL!
-        if (now - this.lastTick >= 48) {
+        if (now - this.lastTick >= this.getFallbackIntervalMs()) {
           this.lastTick = now;
           void this.sendFallbackFrame();
         }
@@ -174,7 +213,7 @@ export class PoseTracker {
       const loop = (t: number) => {
         if (this.stopped || this.directActive) return;
         this.rafId = requestAnimationFrame(loop);
-        if (t - this.lastTick >= 48) {
+        if (t - this.lastTick >= this.getFallbackIntervalMs()) {
           this.lastTick = t;
           void this.sendFallbackFrame();
         }
@@ -190,8 +229,14 @@ export class PoseTracker {
     this.busy = true;
     const now = performance.now();
     try {
-      // Force low-res bitmap on Mac FaceTime HD cameras (which often ignore ideal constraints and output 720p/1080p!)
-      const targetW = this.activeNumPoses === 2 ? 384 : 256;
+      const targetW =
+        this.activeNumPoses === 2
+          ? this.modelTier === 'full'
+            ? 480
+            : 384
+          : this.modelTier === 'full'
+            ? 384
+            : 288;
       const targetH = Math.max(
         144,
         Math.round((this.video.videoHeight / Math.max(1, this.video.videoWidth)) * targetW),

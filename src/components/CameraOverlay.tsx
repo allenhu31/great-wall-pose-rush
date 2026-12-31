@@ -76,7 +76,7 @@ export const CameraOverlay: React.FC<CameraOverlayProps> = ({
                   {isDual ? '双人同屏体感校准 (P1 左 · P2 右)' : '长城穿墙秀 · 摄像头校准'}
                 </h2>
                 <p className="text-xs text-amber-200/75">
-                  仅需上半身入画即可全身镜像！站稳 1 秒自动开局
+                  33 点全身自适应识别（半身/全身均自动兼容），站稳 1 秒自动开局
                 </p>
               </div>
             </div>
@@ -150,13 +150,26 @@ export const CameraOverlay: React.FC<CameraOverlayProps> = ({
 
           {/* Compact PiP Telemetry Bar */}
           {!isCalibrating && cameraReady && (
-            <div className="absolute bottom-1.5 inset-x-2 flex items-center justify-between text-[10px] font-semibold">
-              <span className="px-2 py-0.5 rounded-full bg-slate-950/75 text-amber-200/90 border border-white/10">
-                {telemetry.fps} FPS · {Math.round(telemetry.latencyMs)}ms
+            <div className="absolute bottom-1.5 inset-x-2 flex items-center justify-between gap-1 text-[10px] font-semibold">
+              <span className="px-2 py-0.5 rounded-full bg-slate-950/80 text-amber-200/95 border border-white/10">
+                {telemetry.fps} FPS · {Math.round(telemetry.latencyMs)}ms ·{' '}
+                {telemetry.modelTier === 'full' ? 'Full' : 'Lite'}
               </span>
-              {!isDual && telemetry.p1.matched && (
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white font-bold shadow animate-pulse">
-                  姿态锁定!
+              {!isDual && (
+                <span
+                  className={`px-2 py-0.5 rounded-full font-bold shadow ${
+                    telemetry.p1.matched
+                      ? 'bg-emerald-500 text-white animate-pulse'
+                      : telemetry.p1.fullBody
+                        ? 'bg-teal-600/85 text-white border border-teal-300/40'
+                        : 'bg-slate-950/80 text-sky-200 border border-white/10'
+                  }`}
+                >
+                  {telemetry.p1.matched
+                    ? '姿态锁定!'
+                    : telemetry.p1.fullBody
+                      ? `全身 ${telemetry.p1.trackedJoints}/33`
+                      : `半身 ${telemetry.p1.trackedJoints}/33`}
                 </span>
               )}
             </div>
@@ -234,8 +247,9 @@ export const CameraOverlay: React.FC<CameraOverlayProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
               <div className="text-xs text-slate-400">
-                引擎状态：<span className="text-amber-300 font-semibold">{telemetry.backend}</span> ·{' '}
-                {telemetry.fps} FPS
+                引擎：<span className="text-amber-300 font-semibold">{telemetry.modelTier === 'full' ? 'Full 高精度33点' : 'Lite 轻量省电'}</span> ·{' '}
+                <span className="text-slate-300">{telemetry.backend}</span> · {telemetry.fps} FPS ·{' '}
+                <span className="text-emerald-300">{telemetry.p1.trackedJoints}/33 点</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <button

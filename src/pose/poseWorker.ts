@@ -1,25 +1,33 @@
 /// <reference lib="webworker" />
 import { PoseLandmarker } from '@mediapipe/tasks-vision';
 
-const CDN_MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+type ModelTier = 'full' | 'lite';
+
+const CDN_MODELS: Record<ModelTier, string> = {
+  full: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task',
+  lite: 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task',
+};
 const CDN_WASM_BASE =
   'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304/wasm';
-const CACHE_NAME = 'gw-pose-mediapipe-v1';
+const CACHE_NAME = 'gw-pose-mediapipe-v2';
 
 let landmarker: PoseLandmarker | null = null;
 let initPromise: Promise<void> | null = null;
 let lastTimestamp = 0;
 let activeDelegate: 'GPU' | 'CPU' = 'GPU';
+let activeModelTier: ModelTier = 'full';
+let desiredModelTier: ModelTier = 'full';
+let savedAppBaseUrl = '';
 let configuredNumPoses = 1;
 let fallbackCanvas: OffscreenCanvas | null = null;
 let fallbackCtx: OffscreenCanvasRenderingContext2D | null = null;
 let activeReader: ReadableStreamDefaultReader<VideoFrame> | null = null;
 let streamGeneration = 0;
+let avgInferMs = 16;
 
 /**
- * Persistent Cache API fetch: stores large WASM (10.6MB) & AI model (5.5MB) on local SSD
- * so subsequent loads & hard reloads on macOS/Safari take ~30ms instead of re-downloading!
+ * Persistent Cache API fetch: stores WASM (~10.6MB) & AI models (Full 9.4MB / Lite 5.8MB)
+ * on local SSD so subsequent visits & reloads load in ~30ms.
  */
 async function cachedFetch(url: string): Promise<Response> {
   try {
@@ -34,7 +42,7 @@ async function cachedFetch(url: string): Promise<Response> {
       return fresh;
     }
   } catch {
-    // Fallback to plain fetch if Cache API is unavailable (e.g. private browsing)
+    // Fallback to plain fetch if Cache API is unavailable
   }
   return fetch(url);
 }
@@ -66,7 +74,9 @@ async function loadModelBuffer(urls: string[]): Promise<Uint8Array> {
     try {
       const resp = await cachedFetch(url);
       if (!resp.ok) throw new Error(`HTTP ${resp.status} fetching ${url}`);
-      return new Uint8Array(await resp.arrayBuffer());
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      if (buf.byteLength < 1_000_000) throw new Error(`Invalid model size ${buf.byteLength}`);
+      return buf;
     } catch (err) {
       lastErr = err;
     }
@@ -74,10 +84,12 @@ async function loadModelBuffer(urls: string[]): Promise<Uint8Array> {
   throw lastErr ?? new Error('Failed to load PoseLandmarker model');
 }
 
-async function initLandmarker(appBaseUrl: string): Promise<void> {
+async function initLandmarker(appBaseUrl: string, tier: ModelTier): Promise<void> {
   const cleanBase = appBaseUrl.replace(/\/+$/, '');
   const localWasmBase = `${cleanBase}/mediapipe/wasm`;
-  const localModelUrl = `${cleanBase}/mediapipe/pose_landmarker_lite.task`;
+  const fileName = tier === 'full' ? 'pose_landmarker_full.task' : 'pose_landmarker_lite.task';
+  const localModelUrl = `${cleanBase}/mediapipe/${fileName}`;
+  const fallbackLiteLocal = `${cleanBase}/mediapipe/pose_landmarker_lite.task`;
 
   const hasWebGL2 = (() => {
     try {
@@ -90,8 +102,13 @@ async function initLandmarker(appBaseUrl: string): Promise<void> {
   const bases = [localWasmBase, CDN_WASM_BASE];
   const delegates: Array<'GPU' | 'CPU'> = hasWebGL2 ? ['GPU', 'CPU'] : ['CPU'];
 
-  // Fetch model buffer in parallel with WASM bundle so both are loaded once & cached locally!
-  const modelPromise = loadModelBuffer([localModelUrl, CDN_MODEL_URL]);
+  // Prefer self-hosted requested tier -> CDN requested tier -> self-hosted lite fallback
+  const modelUrls =
+    tier === 'full'
+      ? [localModelUrl, CDN_MODELS.full, fallbackLiteLocal, CDN_MODELS.lite]
+      : [localModelUrl, CDN_MODELS.lite];
+
+  const modelPromise = loadModelBuffer(modelUrls);
 
   let lastErr: unknown;
   for (const wasmBase of bases) {
@@ -104,13 +121,14 @@ async function initLandmarker(appBaseUrl: string): Promise<void> {
       continue;
     }
 
+    const actualTier: ModelTier = modelBuffer.byteLength > 7_500_000 ? 'full' : 'lite';
+
     try {
       for (const delegate of delegates) {
         try {
           (self as unknown as Record<string, unknown>).ModuleFactory = loaded.factory;
-          // Pass a fresh view/copy because TFLite may transfer/consume the buffer on init
           const bufCopy = new Uint8Array(modelBuffer);
-          landmarker = await PoseLandmarker.createFromOptions(
+          const nextLm = await PoseLandmarker.createFromOptions(
             {
               wasmLoaderPath: '',
               wasmBinaryPath: loaded.wasmBlobUrl,
@@ -122,12 +140,24 @@ async function initLandmarker(appBaseUrl: string): Promise<void> {
               },
               runningMode: 'VIDEO',
               numPoses: configuredNumPoses,
-              minPoseDetectionConfidence: 0.5,
-              minPosePresenceConfidence: 0.5,
-              minTrackingConfidence: 0.5,
+              minPoseDetectionConfidence: 0.45,
+              minPosePresenceConfidence: 0.45,
+              minTrackingConfidence: 0.45,
             },
           );
+
+          // Dispose previous landmarker cleanly if switching model tier
+          if (landmarker) {
+            try {
+              landmarker.close();
+            } catch {
+              // ignore
+            }
+          }
+          landmarker = nextLm;
           activeDelegate = delegate;
+          activeModelTier = actualTier;
+          avgInferMs = delegate === 'GPU' ? 14 : 34;
 
           const warm = new OffscreenCanvas(256, 192);
           const wCtx = warm.getContext('2d');
@@ -145,14 +175,19 @@ async function initLandmarker(appBaseUrl: string): Promise<void> {
   throw lastErr ?? new Error('Failed to initialize PoseLandmarker');
 }
 
-function ensureInit(appBaseUrl?: string): Promise<void> {
+function ensureInit(appBaseUrl?: string, tier?: ModelTier): Promise<void> {
+  if (appBaseUrl) savedAppBaseUrl = appBaseUrl;
+  if (tier) desiredModelTier = tier;
+
   if (!initPromise) {
-    const resolvedBase = appBaseUrl || new URL('../../', self.location.href).href;
-    initPromise = initLandmarker(resolvedBase)
+    const resolvedBase = savedAppBaseUrl || new URL('../../', self.location.href).href;
+    const targetTier = desiredModelTier;
+    initPromise = initLandmarker(resolvedBase, targetTier)
       .then(() => {
         self.postMessage({
           type: 'ready',
           backend: activeDelegate === 'GPU' ? 'worker-gpu' : 'worker-cpu',
+          modelTier: activeModelTier,
         });
       })
       .catch((err) => {
@@ -163,12 +198,44 @@ function ensureInit(appBaseUrl?: string): Promise<void> {
   return initPromise;
 }
 
+async function switchModelTier(tier: ModelTier): Promise<void> {
+  desiredModelTier = tier;
+  if (landmarker && activeModelTier === tier) {
+    self.postMessage({
+      type: 'ready',
+      backend: activeDelegate === 'GPU' ? 'worker-gpu' : 'worker-cpu',
+      modelTier: activeModelTier,
+    });
+    return;
+  }
+  initPromise = null;
+  await ensureInit(savedAppBaseUrl, tier);
+}
+
 function stopDirectStream(): void {
   streamGeneration++;
   if (activeReader) {
     activeReader.cancel().catch(() => {});
     activeReader = null;
   }
+}
+
+/**
+ * Adaptive frame pacing:
+ * - Fast GPUs (<18ms infer) run at full ~30fps (31ms interval) for ultra-snappy response!
+ * - Mid GPUs (18-28ms) run at ~25fps (39ms interval).
+ * - Slower GPUs / CPU delegate throttle gently to ~19fps (52ms) so WebGL stays 60fps.
+ */
+function computeMinIntervalMs(): number {
+  if (activeDelegate === 'CPU') return 52;
+  if (avgInferMs < 18) return 31;
+  if (avgInferMs < 28) return 39;
+  return 50;
+}
+
+function getInputMaxWidth(): number {
+  if (configuredNumPoses === 2) return activeModelTier === 'full' ? 480 : 384;
+  return activeModelTier === 'full' ? 384 : 288;
 }
 
 async function pumpDirectStream(
@@ -189,6 +256,7 @@ async function pumpDirectStream(
   self.postMessage({
     type: 'direct-started',
     backend: activeDelegate === 'GPU' ? 'direct-gpu' : 'worker-cpu',
+    modelTier: activeModelTier,
   });
 
   try {
@@ -198,8 +266,7 @@ async function pumpDirectStream(
       if (done || !frame) break;
 
       const nowLocal = performance.now();
-      // Pace MediaPipe inference (~21fps GPU / ~18fps CPU) so integrated GPUs never stall Three.js 60fps!
-      const minInterval = activeDelegate === 'CPU' ? 54 : 46;
+      const minInterval = computeMinIntervalMs();
       if (nowLocal - lastInferMs < minInterval) {
         frame.close();
         continue;
@@ -211,7 +278,7 @@ async function pumpDirectStream(
         if (gen !== streamGeneration || !landmarker) break;
         lastTimestamp = Math.max(lastTimestamp + 1, Math.round(nowLocal));
 
-        const maxW = configuredNumPoses === 2 ? 384 : 256;
+        const maxW = getInputMaxWidth();
         let source: TexImageSource = frame as unknown as TexImageSource;
         const fw = frame.displayWidth || frame.codedWidth || 0;
         const fh = frame.displayHeight || frame.codedHeight || 0;
@@ -226,11 +293,18 @@ async function pumpDirectStream(
           source = fallbackCanvas;
         }
 
+        const t0 = performance.now();
         const result = landmarker.detectForVideo(source, lastTimestamp);
+        const dtInfer = performance.now() - t0;
+        avgInferMs = avgInferMs * 0.8 + dtInfer * 0.2;
+
         self.postMessage({
           type: 'pose',
           time: captureNowMs,
+          inferMs: dtInfer,
+          modelTier: activeModelTier,
           poses: result.landmarks ?? [],
+          worldPoses: result.worldLandmarks ?? [],
         });
       } catch {
         self.postMessage({ type: 'direct-failed' });
@@ -250,7 +324,14 @@ self.onmessage = async (event: MessageEvent) => {
   if (!data) return;
 
   if (data.type === 'init') {
-    void ensureInit(typeof data.appBaseUrl === 'string' ? data.appBaseUrl : undefined);
+    const tier: ModelTier = data.modelTier === 'lite' ? 'lite' : 'full';
+    void ensureInit(typeof data.appBaseUrl === 'string' ? data.appBaseUrl : undefined, tier);
+    return;
+  }
+
+  if (data.type === 'set-model-tier') {
+    const tier: ModelTier = data.modelTier === 'lite' ? 'lite' : 'full';
+    void switchModelTier(tier);
     return;
   }
 
@@ -300,11 +381,18 @@ self.onmessage = async (event: MessageEvent) => {
       bitmap.close();
 
       lastTimestamp = Math.max(lastTimestamp + 1, Math.round(time));
+      const t0 = performance.now();
       const result = landmarker.detectForVideo(fallbackCanvas, lastTimestamp);
+      const dtInfer = performance.now() - t0;
+      avgInferMs = avgInferMs * 0.8 + dtInfer * 0.2;
+
       self.postMessage({
         type: 'pose',
         time,
+        inferMs: dtInfer,
+        modelTier: activeModelTier,
         poses: result.landmarks ?? [],
+        worldPoses: result.worldLandmarks ?? [],
       });
     } catch (err) {
       try {
