@@ -154,25 +154,25 @@ export class PoseFramingAdvisor {
 }
 
 /**
- * Extracts shoulder-width normalized upper-body 7-joint coordinates for Pose Rush,
- * matching Immersive Workout's exact coordinate frame:
- *   x = (homeX - landmark.x) * aspect / shoulderWidth
- *   y = (homeY - landmark.y) / shoulderWidth
+ * Extracts shoulder-width normalized upper-body 7-joint coordinates for Pose Rush.
+ * Stores baseline in normalized camera coordinates (homeNorm.x, homeNorm.y) so
+ * stepping closer/farther or changing apparent shoulder width never causes fake
+ * squats or jumps, and smoothly recovers standing height when upright.
  */
 export class UpperBodyPoseExtractor {
   private width = 0;
-  private home: { x: number; y: number } | null = null;
+  private homeNorm: { x: number; y: number } | null = null;
   private readyFrames = 0;
   private lastTimeMs = -Infinity;
   private heights: Array<[number, number]> = [];
 
   get calibrated(): boolean {
-    return this.readyFrames >= 16 && this.home !== null && this.width > 0;
+    return this.readyFrames >= 16 && this.homeNorm !== null && this.width > 0;
   }
 
   reset(): void {
     this.width = 0;
-    this.home = null;
+    this.homeNorm = null;
     this.readyFrames = 0;
     this.lastTimeMs = -Infinity;
     this.heights = [];
@@ -185,7 +185,8 @@ export class UpperBodyPoseExtractor {
     const w = Math.hypot((lm[11].x - lm[12].x) * aspect, lm[11].y - lm[12].y);
     if (w < 0.03) return false;
     this.width = w;
-    this.home = { x: ((0.5 - sx) * aspect) / w, y: (0.5 - sy) / w };
+    this.homeNorm = { x: sx, y: sy };
+    this.heights = [];
     this.readyFrames = 16;
     return true;
   }
@@ -203,19 +204,20 @@ export class UpperBodyPoseExtractor {
     if (w < 0.035) return this.readyFrames / 16;
 
     this.width = this.width ? this.width + (w - this.width) * 0.25 : w;
-    const curr = { x: ((0.5 - sx) * aspect) / this.width, y: (0.5 - sy) / this.width };
 
-    if (!this.home) {
-      this.home = { ...curr };
+    if (!this.homeNorm) {
+      this.homeNorm = { x: sx, y: sy };
       this.readyFrames = 1;
     } else {
-      if (Math.abs(curr.x - this.home.x) > 0.28 || Math.abs(curr.y - this.home.y) > 0.26) {
+      const dxUnits = Math.abs((this.homeNorm.x - sx) * aspect) / this.width;
+      const dyUnits = Math.abs(this.homeNorm.y - sy) / this.width;
+      if (dxUnits > 0.28 || dyUnits > 0.26) {
         this.readyFrames = 1;
       } else {
         this.readyFrames = Math.min(16, this.readyFrames + 1);
       }
-      this.home.x += (curr.x - this.home.x) * 0.3;
-      this.home.y += (curr.y - this.home.y) * 0.3;
+      this.homeNorm.x += (sx - this.homeNorm.x) * 0.3;
+      this.homeNorm.y += (sy - this.homeNorm.y) * 0.3;
     }
     return this.readyFrames / 16;
   }
@@ -253,46 +255,62 @@ export class UpperBodyPoseExtractor {
     }
 
     const w = this.width;
-    const cur = { x: ((0.5 - sx) * aspect) / w, y: (0.5 - sy) / w };
-    const home = (this.home ??= { ...cur });
+    const homeNorm = (this.homeNorm ??= { x: sx, y: sy });
 
-    // Shrug-compensated standing height baseline adaptation
+    // Shrug-compensated standing height baseline adaptation in normalized screen Y
+    // (smaller sy = higher on screen).
     const nowSec = nowMs / 1000;
-    let shrug = 0;
+    let shrugUnits = 0;
     for (const [shIdx, wrIdx] of [
       [11, 15],
       [12, 16],
     ] as const) {
       if (visible(lm, wrIdx, 0.4)) {
-        shrug += (SHRUG_COMP / 2) * clamp((lm[shIdx].y - lm[wrIdx].y) / w / 1.2, 0, 1);
+        shrugUnits += (SHRUG_COMP / 2) * clamp((lm[shIdx].y - lm[wrIdx].y) / w / 1.2, 0, 1);
       }
     }
-    this.heights.push([nowSec, cur.y - shrug]);
-    while (this.heights.length > 1 && nowSec - this.heights[1][0] >= 0.6) {
+    const compSy = sy + shrugUnits * w;
+    this.heights.push([nowSec, compSy]);
+    while (this.heights.length > 1 && nowSec - this.heights[1][0] >= 0.7) {
       this.heights.shift();
     }
-    if (nowSec - this.heights[0][0] >= 0.6) {
-      const lowY = Math.min(...this.heights.map(([, y]) => y));
-      if (lowY > home.y) {
-        home.y += (lowY - home.y) * Math.min(1, 4 * step);
-      } else if (!out.holdLow && cur.y < home.y && home.y - cur.y < 0.22) {
-        home.y -= Math.min(home.y - cur.y, 0.08 * step);
+    if (nowSec - this.heights[0][0] >= 0.65) {
+      let minSy = Infinity;
+      let maxSy = -Infinity;
+      for (const [, y] of this.heights) {
+        if (y < minSy) minSy = y;
+        if (y > maxSy) maxSy = y;
+      }
+      const spreadUnits = (maxSy - minSy) / w;
+      // Only adapt baseline when posture has been steady (not mid-jump or bouncing).
+      if (spreadUnits < 0.24) {
+        if (maxSy < homeNorm.y) {
+          // Player is steadily standing taller -> lift baseline smoothly
+          homeNorm.y += (maxSy - homeNorm.y) * Math.min(1, 2.5 * step);
+        } else if (!out.holdLow && minSy > homeNorm.y) {
+          // Standing wall active & player is steadily standing lower than baseline
+          // (e.g. shifted posture, relaxed, or stepped back): ALWAYS recover downward
+          // so the avatar can NEVER get permanently locked in a squat!
+          const diffUnits = (minSy - homeNorm.y) / w;
+          const rate = diffUnits > 0.3 ? 2.4 : 0.65;
+          homeNorm.y += (minSy - homeNorm.y) * Math.min(1, rate * step);
+        }
       }
     }
 
-    const dx = cur.x - home.x;
-    const dy = home.y - cur.y;
+    const dx = ((homeNorm.x - sx) * aspect) / w;
+    const dy = (sy - homeNorm.y) / w;
     out.lean += (dx - out.lean) * Math.min(1, step * 16);
     out.duck += (dy - out.duck) * Math.min(1, step * 16);
 
     // Gentle drift recentering when standing neutral
-    const drift = 0.003 * step * 30;
-    if (Math.abs(dx) < 0.16) home.x += dx * drift;
-    if (!out.holdLow && Math.abs(dy) < 0.14) home.y -= dy * drift;
+    const drift = 0.004 * step * 30;
+    if (Math.abs(dx) < 0.22) homeNorm.x += (sx - homeNorm.x) * drift;
+    if (!out.holdLow && Math.abs(dy) < 0.22) homeNorm.y += (sy - homeNorm.y) * drift;
 
     // Project all 7 upper-body joints into normalized Pose Rush frame!
-    const homeNormX = 0.5 - (home.x * w) / aspect;
-    const homeNormY = 0.5 - home.y * w;
+    const homeNormX = homeNorm.x;
+    const homeNormY = homeNorm.y;
 
     const mapJoint = (dst: { x: number; y: number; seen: boolean }, idx: number, minVis = 0.42) => {
       const ok = visible(lm, idx, minVis);

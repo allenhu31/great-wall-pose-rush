@@ -48,6 +48,7 @@ export const WALL_ARM_TARGETS: Partial<Record<ArmPoseKey, [Vec2Tuple, Vec2Tuple]
   up: [[0.5, 0.7], [0.78, 1.6]],
   ears: [[1.1, 0.55], [0.42, 1.55]],
   flex: [[0.98, 0], [1.08, 0.95]],
+  hang: [[0.85, -0.04], [0.9, -0.92]],
   prayer: [[0.85, 0.85], [-0.36, 1.95]],
   rocket: [[0.62, 1.0], [-0.34, 2.05]],
   over: [[0.42, 1.2], [-0.85, 1.95]],
@@ -60,35 +61,35 @@ export const WALL_ARM_TARGETS: Partial<Record<ArmPoseKey, [Vec2Tuple, Vec2Tuple]
 export const EASY_POSES: PoseDef[] = [
   { id: 'stars', name: '揽月摘星', enName: 'REACH FOR STARS', arms: [['high', 'up'], ['high', 'up']], legs: 'wide', skin: 'redGold' },
   { id: 'panda', name: '功夫熊猫抱', enName: 'PANDA HUG', arms: [['out', 'low'], ['out', 'low']], legs: 'wide', skin: 'jadeBamboo' },
-  { id: 'wave', name: '烽火挥手', enName: 'WAVE HELLO', arms: ['down', ['wave', 'up', 'high']], mirror: true, skin: 'redGold' },
-  { id: 'strong', name: '大侠霸气', enName: 'SUPERSTRONG', arms: ['flex', 'flex'], skin: 'imperialGate' },
-  { id: 'robot', name: '机关木偶', enName: 'ROBOT DANCE', arms: ['hang', 'flex'], mirror: true, skin: 'sunsetSilk' },
+  { id: 'wave', name: '烽火挥手', enName: 'WAVE HELLO', arms: [['down', 'flipper'], ['wave', 'up', 'high']], mirror: true, skin: 'redGold' },
+  { id: 'strong', name: '大侠霸气', enName: 'SUPERSTRONG', arms: [['flex', 'wave'], ['flex', 'wave']], skin: 'imperialGate' },
+  { id: 'robot', name: '机关木偶', enName: 'ROBOT DANCE', arms: [['hang', 'low', 'flipper'], ['flex', 'wave']], mirror: true, skin: 'sunsetSilk' },
   { id: 'frog', name: '灵蛙深蹲', enName: 'FROG SQUAT', arms: null, duck: 0.95, skin: 'bluePorcelain' },
   { id: 'dodge', name: '凌波闪避', enName: 'DODGE STEP', arms: null, lean: 1, mirror: true, skin: 'jadeBamboo' },
 ];
 
 /** 8 Medium Great Wall Poses */
 export const MEDIUM_POSES: PoseDef[] = [
-  { id: 'tada', name: '大展宏图', enName: 'TA-DA!', arms: ['low', 'low'], legs: 'together', skin: 'jadeBamboo' },
-  { id: 'bunny', name: '玉兔竖耳', enName: 'BUNNY EARS', arms: ['ears', 'ears'], skin: 'sunsetSilk' },
-  { id: 'dab', name: '长城炫舞', enName: 'PARTY DAB', arms: ['high', ['dab', 'dabShort']], mirror: true, skin: 'sunsetSilk' },
+  { id: 'tada', name: '大展宏图', enName: 'TA-DA!', arms: [['low', 'flipper'], ['low', 'flipper']], legs: 'together', skin: 'jadeBamboo' },
+  { id: 'bunny', name: '玉兔竖耳', enName: 'BUNNY EARS', arms: [['ears', 'crown', 'flex'], ['ears', 'crown', 'flex']], skin: 'sunsetSilk' },
+  { id: 'dab', name: '长城炫舞', enName: 'PARTY DAB', arms: [['high', 'up'], ['dab', 'dabShort', 'over']], mirror: true, skin: 'sunsetSilk' },
   { id: 'jumpjoy', name: '御风起跳', enName: 'JUMP FOR JOY!', arms: null, jump: true, legs: 'tuck', skin: 'redGold' },
-  { id: 'penguin', name: '企鹅摇摆', enName: 'PENGUIN WADDLE', arms: ['flipper', 'flipper'], lean: 1, legs: 'together', mirror: true, skin: 'bluePorcelain' },
-  { id: 'crane', name: '白鹤亮翅', enName: 'AIRPLANE', arms: ['high', 'low'], mirror: true, skin: 'imperialGate' },
+  { id: 'penguin', name: '企鹅摇摆', enName: 'PENGUIN WADDLE', arms: [['flipper', 'low'], ['flipper', 'low']], lean: 1, legs: 'together', mirror: true, skin: 'bluePorcelain' },
+  { id: 'crane', name: '白鹤亮翅', enName: 'AIRPLANE', arms: [['high', 'up', 'out'], ['low', 'flipper', 'down']], mirror: true, skin: 'imperialGate' },
   { id: 'crab', name: '铁桥马步', enName: 'CRAB SQUAT', arms: [['out', 'low'], ['out', 'low']], duck: 0.95, legs: 'wide', skin: 'bluePorcelain' },
   { id: 'yay', name: '欢呼飞跃', enName: 'SAY YAY!', arms: [['up', 'high'], ['up', 'high']], jump: true, legs: 'tuck', skin: 'redGold' },
 ];
 
 /** 8 Hard Great Wall Poses */
 export const HARD_POSES: PoseDef[] = [
-  { id: 'tree', name: '金鸡独立', enName: 'YOGA TREE', arms: [['prayer', 'rocket'], ['prayer', 'rocket']], legs: 'tree', mirror: true, skin: 'jadeBamboo' },
-  { id: 'kick', name: '旋风侧踢', enName: 'KARATE KICK', arms: [['guard', 'chin'], 'out'], legs: 'kick', mirror: true, skin: 'imperialGate' },
-  { id: 'sumo', name: '力拔山河', enName: 'SUMO STOMP', arms: ['low', 'low'], duck: 0.95, legs: 'sumo', skin: 'greatWallBrick' },
+  { id: 'tree', name: '金鸡独立', enName: 'YOGA TREE', arms: [['prayer', 'rocket', 'up'], ['prayer', 'rocket', 'up']], legs: 'tree', mirror: true, skin: 'jadeBamboo' },
+  { id: 'kick', name: '旋风侧踢', enName: 'KARATE KICK', arms: [['guard', 'chin', 'flex'], ['out', 'high', 'low']], legs: 'kick', mirror: true, skin: 'imperialGate' },
+  { id: 'sumo', name: '力拔山河', enName: 'SUMO STOMP', arms: [['low', 'flipper', 'out'], ['low', 'flipper', 'out']], duck: 0.95, legs: 'sumo', skin: 'greatWallBrick' },
   { id: 'ninja', name: '踏雪弓步', enName: 'NINJA SLIDE', arms: null, duck: 0.6, lean: 1, legs: 'lunge', mirror: true, skin: 'bluePorcelain' },
-  { id: 'disco', name: '一指乾坤', enName: 'DISCO POINT', arms: ['down', 'high'], lean: -1, mirror: true, skin: 'redGold' },
+  { id: 'disco', name: '一指乾坤', enName: 'DISCO POINT', arms: [['down', 'flipper', 'hang'], ['high', 'up', 'wave']], lean: -1, mirror: true, skin: 'redGold' },
   { id: 'starjump', name: '星耀长空', enName: 'STAR JUMP!', arms: [['high', 'up'], ['high', 'up']], jump: true, legs: 'star', skin: 'sunsetSilk' },
   { id: 'rocket', name: '冲天一跃', enName: 'ROCKET LAUNCH', arms: [['rocket', 'prayer', 'up'], ['rocket', 'prayer', 'up']], duck: 0.95, skin: 'greatWallBrick' },
-  { id: 'rainbow', name: '长虹贯日', enName: 'RAINBOW', arms: ['over', 'crown'], mirror: true, skin: 'sunsetSilk' },
+  { id: 'rainbow', name: '长虹贯日', enName: 'RAINBOW', arms: [['over', 'prayer', 'up'], ['crown', 'ears', 'up']], mirror: true, skin: 'sunsetSilk' },
 ];
 
 /** Golden Finale Pose (#24) */
@@ -96,7 +97,7 @@ export const FINALE_POSE: PoseDef = {
   id: 'superstar',
   name: '长城巨星',
   enName: 'GREAT WALL SUPERSTAR',
-  arms: ['high', 'high'],
+  arms: [['high', 'up'], ['high', 'up']],
   legs: 'wide',
   skin: 'goldDragon',
 };
@@ -105,31 +106,31 @@ export const POSE_TIERS: PoseDef[][] = [EASY_POSES, MEDIUM_POSES, HARD_POSES];
 export const ALL_POSES: PoseDef[] = [...EASY_POSES, ...MEDIUM_POSES, ...HARD_POSES];
 export const TUTORIAL_POSES: PoseDef[] = [...ALL_POSES, FINALE_POSE];
 
-/** Concise Chinese coaching hints for every pose in Beginner Tutorial mode. */
+/** Concise Chinese coaching hints for every pose in Beginner Tutorial mode (matching wall cutout left/right). */
 export const POSE_HINTS: Record<string, string> = {
-  stars: '双手高举向斜上方张开（像摘星星一样）',
-  panda: '双臂向身体左右两侧大大张开（T 字大拥抱）',
-  wave: '单手举高挥手打招呼，另一只手自然放下',
-  strong: '双臂平举并屈肘向上握拳，展示大力士肌肉！',
-  robot: '一侧手臂向上弯、另一侧手臂向下弯（机械舞）',
+  stars: '站直，双手高举向斜上方张开（像摘星星一样）',
+  panda: '站直，双臂向身体左右两侧大大张开（T 字大拥抱）',
+  wave: '左手自然放下，右手举高挥手打招呼！',
+  strong: '双臂向两侧平举并屈肘向上握拳，展示大力士肌肉！',
+  robot: '保持站直！左臂平伸并向下弯 90°，右臂平伸并向上弯 90°（与墙面同侧）',
   frog: '保持双手放松，身体向下深蹲！',
-  dodge: '保持站直，身体向一侧大幅跨步或侧倾躲闪',
-  tada: '双臂向斜下方 45° 张开（亮相定格）',
+  dodge: '保持站直，身体向右侧大幅跨步或侧倾躲闪',
+  tada: '站直，双臂向斜下方 45° 张开（亮相定格）',
   bunny: '双手抬到头顶两侧，屈肘比出兔子耳朵',
-  dab: '一臂斜上伸直，另一臂斜举过额头（酷炫 Dab！）',
+  dab: '左臂向左上伸直，右臂向左上方斜举过额头（酷炫 Dab！）',
   jumpjoy: '双脚轻盈向上起跳离开地面！',
-  penguin: '双手斜下微张像企鹅翅膀，同时身体向一侧倾斜',
-  crane: '一臂高举向斜上，另一臂向斜下伸展（白鹤亮翅）',
+  penguin: '双手斜下微张像企鹅翅膀，同时身体向右侧倾斜',
+  crane: '左臂向左上高举，右臂向右下斜伸（白鹤亮翅）',
   crab: '向下深蹲的同时，双臂向两侧水平打开！',
   yay: '双手高举过头顶的同时向上起跳欢呼！',
   tree: '双手在头顶合十（像树尖），单腿视觉会自动配合！',
-  kick: '一臂平伸出拳，另一臂收于胸前护架（自动配侧踢腿）',
+  kick: '左臂收于胸前护架，右臂向右平伸出拳（自动配侧踢腿）',
   sumo: '双臂斜下撑开，身体用力向下深蹲（相扑扎马步）',
-  ninja: '一边向下半蹲，一边向一侧跨步闪避！',
-  disco: '一臂指向斜上方，另一臂放下，同时向反方向侧倾',
+  ninja: '一边向下半蹲，一边向右侧跨步闪避！',
+  disco: '左臂放下，右臂指向右上方，同时身体向左侧倾斜',
   starjump: '双手向斜上方大张开，同时向上起跳！',
   rocket: '向下深蹲蓄力，同时双手高举过头顶并拢（火箭发射）',
-  rainbow: '双臂举过头顶并偏向同一侧，划出一道彩虹弧线',
+  rainbow: '双臂举过头顶一起偏向右侧，划出一道彩虹弧线',
   superstar: '终极绝招！双手高举斜上大张开，光芒万丈！',
 };
 
@@ -239,14 +240,35 @@ export function compensatedShoulderY(fig: StickFigure): number {
 function armPoseError(fig: StickFigure, side: 0 | 1, spec: ArmSpec, tilt: number): number {
   const dx = fig.w[side][0] - fig.s[side][0];
   const dy = fig.w[side][1] - fig.s[side][1];
+  const edx = fig.e[side][0] - fig.s[side][0];
+  const edy = fig.e[side][1] - fig.s[side][1];
   const cos = Math.cos(tilt);
   const sin = Math.sin(tilt);
-  const localX = (dx * cos + dy * sin) * (side ? 1 : -1);
+  const sign = side ? 1 : -1;
+  const localX = (dx * cos + dy * sin) * sign;
   const localY = dy * cos - dx * sin;
+  const elLocalX = (edx * cos + edy * sin) * sign;
+  const elLocalY = edy * cos - edx * sin;
 
   const distTo = (pt: Vec2Tuple) => Math.hypot(localX - pt[0], localY - pt[1]);
-  const errKey = (key: ArmPoseKey) =>
-    Math.min(distTo(ARM_TARGETS[key][1]), distTo((WALL_ARM_TARGETS[key] ?? ARM_TARGETS[key])[1]));
+  const errKey = (key: ArmPoseKey) => {
+    let err = Math.min(distTo(ARM_TARGETS[key][1]), distTo((WALL_ARM_TARGETS[key] ?? ARM_TARGETS[key])[1]));
+    // Anatomical 90°-bent elbow assist for ROBOT DANCE ('hang' / 'flex') & SUPERSTRONG:
+    // accommodates natural human forearm lengths & camera foreshortening!
+    if (key === 'hang' && elLocalX > 0.3 && elLocalY > -0.5 && localY < elLocalY - 0.22 && localX > 0.2) {
+      err = Math.min(err, 0.42);
+    } else if (
+      key === 'flex' &&
+      elLocalX > 0.3 &&
+      elLocalY > -0.45 &&
+      elLocalY < 0.85 &&
+      localY > elLocalY + 0.25 &&
+      localX > 0.05
+    ) {
+      err = Math.min(err, 0.42);
+    }
+    return err;
+  };
 
   if (!Array.isArray(spec)) return errKey(spec);
   let best = Infinity;
@@ -257,7 +279,7 @@ function armPoseError(fig: StickFigure, side: 0 | 1, spec: ArmSpec, tilt: number
 /**
  * Exact Pose Rush pose evaluation:
  * - Evaluates squat/duck depth, sidestep lean, and arm vectors in both world & tilted frames
- * - Applies sticky hysteresis (±0.1) once matched so poses don't flicker
+ * - Applies sticky hysteresis (±0.15) once matched so poses don't flicker
  */
 export function evaluatePoseMatch(
   pose: PoseDef,
@@ -274,27 +296,27 @@ export function evaluatePoseMatch(
 
   const duckTarget = pose.duck ?? 0;
   const leanTarget = pose.lean ?? 0;
-  const hyst = verdict.body ? 0.14 : 0;
+  const hyst = verdict.body ? 0.15 : 0;
 
   const heightOk =
     !!pose.jump ||
     (duckTarget >= 0.9
-      ? drop >= 0.42 - hyst
+      ? drop >= 0.38 - hyst
       : duckTarget > 0
-        ? drop >= 0.22 - hyst
-        : hipDrop <= 0.52 + hyst);
+        ? drop >= 0.2 - hyst
+        : hipDrop <= 0.68 + hyst);
 
   const sideOk = leanTarget
     ? Math.max(leanTarget * lean, leanTarget * hipLean, leanTarget * (lean - homeOffsetX)) >=
-      0.92 - hyst
-    : Math.min(Math.abs(lean), Math.abs(hipLean)) <= 1.55 + hyst;
+      0.88 - hyst
+    : Math.min(Math.abs(lean), Math.abs(hipLean)) <= 1.65 + hyst;
 
   verdict.body = heightOk && sideOk;
 
   let worldArmsOk = true;
   let tiltedArmsOk = true;
   for (const side of [0, 1] as const) {
-    const tol = 0.72 + (verdict.arms[side] ? 0.14 : 0);
+    const tol = 0.78 + (verdict.arms[side] ? 0.15 : 0);
     const wOk = !pose.arms || armPoseError(fig, side, pose.arms[side], 0) < tol;
     const tOk = !pose.arms || armPoseError(fig, side, pose.arms[side], tilt) < tol;
     verdict.arms[side] = pose.arms ? wOk || tOk : verdict.body;

@@ -4,6 +4,7 @@ import {
   Box,
   Camera,
   CheckCircle2,
+  Crosshair,
   Flag,
   Flame,
   GraduationCap,
@@ -590,6 +591,14 @@ export default function App() {
     }
   }, [playerCount, beginCountdown]);
 
+  const recalibrateStandingPose = useCallback(() => {
+    const video = videoRef.current;
+    const aspect = video && video.videoHeight ? video.videoWidth / video.videoHeight : 4 / 3;
+    const [p1Lm, p2Lm] = latestPosesRef.current;
+    p1ExtractorRef.current.forceCalibrate(p1Lm, aspect);
+    if (playerCountRef.current === 2) p2ExtractorRef.current.forceCalibrate(p2Lm, aspect);
+  }, []);
+
   const startWithKeyboard = useCallback(() => {
     stopCamera();
     bgmRef.current?.unlock();
@@ -745,6 +754,18 @@ export default function App() {
         void toggleFullscreen();
         return;
       }
+      if (
+        e.code === 'KeyR' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        controlModeRef.current === 'camera' &&
+        (phaseRef.current === 'running' || phaseRef.current === 'tutorial')
+      ) {
+        e.preventDefault();
+        recalibrateStandingPose();
+        return;
+      }
       if (e.code === 'Escape' || e.code === 'KeyP') {
         if (phaseRef.current === 'running') {
           setPhase('paused');
@@ -773,7 +794,7 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [charModalOpen, authModalOpen, toggleFullscreen]);
+  }, [charModalOpen, authModalOpen, toggleFullscreen, recalibrateStandingPose]);
 
   // Character Studio handlers
   const handleSelectPreset = async (player: 1 | 2, presetId: CharacterPresetId) => {
@@ -816,18 +837,7 @@ export default function App() {
       <div className={`w-full h-full grid ${isDual ? 'grid-cols-2' : 'grid-cols-1'}`}>
         <div className="relative w-full h-full overflow-hidden">
           <div ref={p1ContainerRef} className="w-full h-full" />
-          {phase === 'running' && isEndless && (
-          <button
-            type="button"
-            onClick={finishEndlessNow}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/85 hover:bg-amber-400 border border-amber-200/70 text-slate-950 text-xs font-extrabold shadow-lg transition cursor-pointer"
-            title="结束无尽挑战并查看战绩"
-          >
-            <Flag className="w-3.5 h-3.5" />
-            <span>结束结算</span>
-          </button>
-        )}
-        {phase === 'running' && (
+          {phase === 'running' && (
             <PlayerHudOverlay
               playerId={1}
               dual={isDual}
@@ -840,18 +850,7 @@ export default function App() {
         {isDual && (
           <div className="relative w-full h-full overflow-hidden border-l-2 border-amber-400/60">
             <div ref={p2ContainerRef} className="w-full h-full" />
-            {phase === 'running' && isEndless && (
-          <button
-            type="button"
-            onClick={finishEndlessNow}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/85 hover:bg-amber-400 border border-amber-200/70 text-slate-950 text-xs font-extrabold shadow-lg transition cursor-pointer"
-            title="结束无尽挑战并查看战绩"
-          >
-            <Flag className="w-3.5 h-3.5" />
-            <span>结束结算</span>
-          </button>
-        )}
-        {phase === 'running' && (
+            {phase === 'running' && (
               <PlayerHudOverlay
                 playerId={2}
                 dual={isDual}
@@ -865,6 +864,17 @@ export default function App() {
 
       {/* Top-Right Global Utility Bar (Lobby / Running) */}
       <div className="fixed top-4 right-4 z-30 flex items-center gap-2">
+        {controlMode === 'camera' && (phase === 'running' || phase === 'tutorial') && (
+          <button
+            type="button"
+            onClick={recalibrateStandingPose}
+            className="flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-teal-600/85 hover:bg-teal-500 border border-teal-300/60 text-white text-xs font-bold shadow-lg transition cursor-pointer"
+            title="以当前自然站立高度立即重新校准（快捷键 R）"
+          >
+            <Crosshair className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">重校站姿</span>
+          </button>
+        )}
         {phase !== 'lobby' && (
           <button
             type="button"
@@ -1197,6 +1207,17 @@ export default function App() {
                 </span>
               </div>
               <div className="flex items-center gap-2">
+                {controlMode === 'camera' && !p1Stats.tutorialCompleted && (
+                  <button
+                    type="button"
+                    onClick={recalibrateStandingPose}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-500/25 hover:bg-teal-500/35 border border-teal-400/50 text-[11px] font-bold text-teal-200 transition cursor-pointer"
+                    title="如果角色偏蹲或偏歪，站直后点此一键重校（快捷键 R）"
+                  >
+                    <Crosshair className="w-3 h-3" />
+                    重校站姿
+                  </button>
+                )}
                 {!p1Stats.tutorialCompleted && (
                   <button
                     type="button"

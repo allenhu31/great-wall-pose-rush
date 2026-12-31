@@ -9,7 +9,7 @@
 **Great Wall Pose Rush** is a browser-based **3D webcam motion-tracking pose game** inspired by *Pose Rush*, reimagined along **The Great Wall of China**. Strike 24 dynamic full-body poses to slip through oncoming carved cutout walls — solo or head-to-head in **2-Player Split-Screen** using a single webcam!
 
 - **Live Demo (HTTPS)**: https://dongxu.is-a.dev/pose-rush/
-- **Version**: `v2.1` (Interactive 24-Pose Beginner Tutorial + 2P Ranked High-Score Submission)
+- **Version**: `v2.2` (Fixed Standing-Height Squat Lockout + Upgraded `ROBOT DANCE` & 24-Pose Recognition + 1-Click Posture Recalibration)
 
 ### Key Features
 
@@ -37,8 +37,9 @@
   - **Terracotta Warrior (秦始皇兵马俑)**, **Sun Wukong (齐天大圣 · 孙悟空)**, **Ultraman (光之巨人 · 奥特曼)**, and **Iron Man Mark 85 (漫威钢铁侠)**.
   - **Optional Realistic PBR `.glb` & Custom Model Import**: Built-in `Michelle.glb` / `Soldier.glb` plus drag-and-drop **Blender / Mixamo `.glb`** support with full-body real-time 3D skeleton IK retargeting.
 
-- **Interactive 24-Pose Beginner Tutorial (`v2.1`)**
-  - Practice all 24 Great Wall poses one by one in a pressure-free stationary 3D arena with Chinese coaching hints, real-time limb checkmarks, and a 24-step progress tracker before jumping straight into a live match.
+- **Interactive 24-Pose Beginner Tutorial & Rock-Solid Pose Recognition (`v2.1` / `v2.2`)**
+  - Practice all 24 Great Wall poses one by one in a pressure-free stationary 3D arena with clear left/right Chinese coaching hints, real-time limb checkmarks, and a 24-step progress tracker before jumping straight into a live match.
+  - **v2.2 Tracking Upgrade**: Decoupled standing baseline from shoulder-width scaling (eliminating false squat lockouts when stepping closer/farther), added automatic steady-standing height recovery, anatomical 90°-elbow recognition for `ROBOT DANCE` / `SUPERSTRONG`, and a 1-click **Recalibrate Posture (`重校站姿`, shortcut `R`)** button.
 - **Account System & Endless Ranked Top 10 Leaderboard (`v2.0` / `v2.1`)**
   - **Local Account Register/Login** (PBKDF2-SHA256 salted password hashes, 30-day HttpOnly session cookie) + **Google / Gmail One-Click Sign-In** (Google Identity Services ID token verification).
   - Guests can jump right into timed 60s/90s/120s play; **Unlimited (`∞`) Ranked Mode** with webcam tracks your scores on the live **Homepage Top 10 Leaderboard** (switch between **Best Single Run** and **Cumulative Total Score**; in 2P Split-Screen, the higher score of the two players is automatically submitted!).
@@ -82,7 +83,7 @@ npm run build
 **长城穿墙秀（Great Wall Pose Rush）** 是一款基于浏览器的 **3D 摄像头体感穿墙健身游戏**，以**中国万里长城**为核心主题，支持 **单人闯关（1P）** 与 **单摄像头双人分屏同时竞赛（2P）**，打开 Windows 或 macOS 浏览器即可零安装开玩。
 
 - **在线体验（HTTPS）**：https://dongxu.is-a.dev/pose-rush/
-- **版本**：`v2.1`（新增 24 招交互式新手指引 + 双人天梯自动取高分入榜）
+- **版本**：`v2.2`（修复站姿基线偏移锁蹲 Bug + 强化「机关木偶」与全 24 招体感容错 + 新增一键「重校站姿」）
 
 ### 核心特色
 
@@ -109,8 +110,9 @@ npm run build
   - 默认采用 **原版体感健将**（手臂粗壮高对比、辨识度最高），可随时一键切换：**秦始皇兵马俑**、**齐天大圣 · 孙悟空**、**光之巨人 · 奥特曼**、**漫威钢铁侠 · Mk85**。
   - 额外内置写实骨骼模型（`Michelle.glb` / `Soldier.glb`）并支持拖拽导入自定义 **Blender / Mixamo `.glb`** 模型（全身实时 3D 骨骼 IK 联动）。
 
-- **24 招沉浸式新手指引（`v2.1`）**
-  - 零时间压力的 3D 静态教学墙：逐招演示并附带中文动作要领，全部 24 招练对通关后一键无缝开启正式挑战（也支持单招跳过或随时直接开战）。
+- **24 招沉浸式新手指引与高精度体感容错（`v2.1` / `v2.2`）**
+  - 零时间压力的 3D 静态教学墙：逐招演示并附带明确区分左右手的中文动作要领，全部 24 招练对通关后一键无缝开启正式挑战（也支持单招跳过或随时直接开战）。
+  - **v2.2 体感识别升级**：站姿基线与肩宽缩放解耦（彻底解决靠近/退后导致角色卡死深蹲、站姿永远不合格的问题），新增稳定站立自动回正、针对「机关木偶 / 大侠霸气」等屈肘招式的 90° 肘腕几何辅助识别，以及一键 **重校站姿（快捷键 `R`）** 按钮。
 - **账号体系与不限时天梯积分榜 Top 10（`v2.0` / `v2.1`）**
   - 支持 **本地账号注册/登录**（PBKDF2-SHA256 加盐哈希 + 30 天 HttpOnly Cookie 免登录）以及 **Google / Gmail 一键登录**（服务端校验 Google ID Token）。
   - 游客可直接体验 60/90/120 秒限时模式；登录用户使用摄像头开启 **不限时 ∞ 天梯挑战**，结算成绩自动上报并实时登上首页 **Top 10 天梯榜**（支持切换「单局巅峰」与「累计总分」双榜；**双人分屏天梯自动取两人中更高分计入榜单**并标注「双人」徽章）。
