@@ -821,7 +821,7 @@ function drawFullSkeleton(
   ctx.restore();
 }
 
-/** Draws an ignored bystander ("Li Si") as a muted dashed gray ghost skeleton + "已忽略" tag. */
+/** Draws an ignored bystander as a subtle muted dashed gray skeleton (no text clutter). */
 function drawIgnoredBystander(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -831,8 +831,8 @@ function drawIgnoredBystander(
   ctx.save();
   ctx.lineCap = 'round';
   ctx.setLineDash([5, 5]);
-  ctx.strokeStyle = 'rgba(203, 213, 225, 0.52)';
-  ctx.lineWidth = Math.max(1.8, w / 155);
+  ctx.strokeStyle = 'rgba(203, 213, 225, 0.42)';
+  ctx.lineWidth = Math.max(1.6, w / 165);
   ctx.beginPath();
   for (const [a, b, group] of FULL_SKELETON_EDGES) {
     if (group === 'hand' || group === 'foot') continue;
@@ -843,30 +843,6 @@ function drawIgnoredBystander(
     ctx.lineTo(pb.x * w, pb.y * h);
   }
   ctx.stroke();
-
-  // Draw un-mirrored "已忽略" pill above bystander's head (canvas is CSS scale-x-[-1])
-  const head = lm[0] ?? lm[11];
-  if (head && (head.visibility ?? 1) >= 0.35) {
-    const hx = clamp(head.x * w, 34, w - 34);
-    const hy = clamp(head.y * h - 18, 16, h - 16);
-    ctx.setLineDash([]);
-    ctx.translate(hx, hy);
-    ctx.scale(-1, 1);
-    ctx.font = 'bold 11px sans-serif';
-    const label = '已忽略';
-    const tw = ctx.measureText(label).width;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-    ctx.strokeStyle = 'rgba(248, 113, 113, 0.75)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(-tw / 2 - 6, -9, tw + 12, 17, 6);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#fca5a5';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, 0, 0);
-  }
   ctx.restore();
 }
 

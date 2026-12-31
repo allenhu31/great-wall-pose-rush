@@ -3,6 +3,7 @@ import type { NormalizedLandmark, PoseModelTier } from '../types';
 export type MultiPoseCallback = (
   poses: NormalizedLandmark[][],
   worldPoses: NormalizedLandmark[][],
+  ignoredPoses: NormalizedLandmark[][],
   nowMs: number,
 ) => void;
 
@@ -25,8 +26,9 @@ export class PoseTracker {
   private lastTick = 0;
   private readyPromise: Promise<void> | null = null;
   private poseTimestamps: number[] = [];
-  private activeNumPoses = 1;
+  private activeNumPoses = 2;
   private desiredTier: PoseModelTier = 'full';
+  private lockEnabled = true;
 
   backend: 'direct-gpu' | 'worker-gpu' | 'worker-cpu' | 'none' = 'none';
   modelTier: PoseModelTier = 'full';
@@ -77,6 +79,23 @@ export class PoseTracker {
     }
   }
 
+  configureLock(enabled: boolean): void {
+    this.lockEnabled = enabled;
+    this.worker?.postMessage({ type: 'lock-config', enabled });
+  }
+
+  resetLock(): void {
+    this.worker?.postMessage({ type: 'lock-reset' });
+  }
+
+  enrollLock(replace = false): void {
+    this.worker?.postMessage({ type: 'lock-enroll', replace });
+  }
+
+  activateLock(): void {
+    this.worker?.postMessage({ type: 'lock-activate' });
+  }
+
   private handleWorkerMessage(ev: MessageEvent): void {
     const data = ev.data;
     if (data?.type === 'ready') {
@@ -117,7 +136,8 @@ export class PoseTracker {
       this.fps = this.poseTimestamps.length;
       const poses: NormalizedLandmark[][] = Array.isArray(data.poses) ? data.poses : [];
       const worldPoses: NormalizedLandmark[][] = Array.isArray(data.worldPoses) ? data.worldPoses : [];
-      this.onPoses(poses, worldPoses, now);
+      const ignoredPoses: NormalizedLandmark[][] = Array.isArray(data.ignoredPoses) ? data.ignoredPoses : [];
+      this.onPoses(poses, worldPoses, ignoredPoses, now);
     } else if (data?.type === 'error') {
       this.busy = false;
     }
@@ -158,6 +178,8 @@ export class PoseTracker {
     ]);
 
     this.worker?.postMessage({ type: 'set-num-poses', numPoses: this.activeNumPoses });
+    this.worker?.postMessage({ type: 'lock-config', enabled: this.lockEnabled });
+    this.worker?.postMessage({ type: 'lock-reset' });
     this.stream = stream;
     videoEl.srcObject = stream;
     videoEl.muted = true;

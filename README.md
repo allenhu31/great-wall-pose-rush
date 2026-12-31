@@ -9,7 +9,7 @@
 **Great Wall Pose Rush** is a browser-based **3D webcam motion-tracking pose game** inspired by *Pose Rush*, reimagined along **The Great Wall of China**. Strike 24 dynamic full-body poses to slip through oncoming carved cutout walls — solo or head-to-head in **2-Player Split-Screen** using a single webcam!
 
 - **Live Demo (HTTPS)**: https://dongxu.is-a.dev/pose-rush/
-- **Version**: `v2.4` (Player Identity Lock / Anti-Hijack Clothing & Proportion Re-ID + Ghost Bystander Filtering + 1-Click Switch Player)
+- **Version**: `v2.5` (Silent Always-On Deep CNN Face + Upper-Body Player Lock via MobileNetV3 ImageEmbedder & CIE-Lab Grid — Zero UI Clutter)
 
 ### Key Features
 
@@ -26,7 +26,7 @@
   - Powered by self-hosted **MediaPipe Pose Landmarker `Full` (9.4 MB, default) & `Lite` (5.8 MB, power-saving)** running in a dedicated ES Web Worker with adaptive **30 FPS GPU pacing** and Cache API persistent storage.
   - **Hybrid 33-Landmark Engine**: Tracks head, spine, arms, **palm-fused hands (17–22)**, **real hips (23–24)**, and **knees/ankles/feet (25–32)** — drives real 3D legs live when your lower body is in frame, and seamlessly falls back to upper-body mode when playing close to a desk!
   - **Zero-Lag Sensitivity**: Combines **One-Euro Adaptive Filtering** (rock-solid when still, zero lag on fast swings) with **3D metric `worldLandmarks`** arm matching (resisting 2D camera foreshortening) and a full 33-point glowing skeleton preview.
-  - **Player Identity Lock (`v2.4`)**: Zero-extra-model clothing HSV+Luma histogram & proportion Re-ID (`<0.5 ms`) locks onto the calibrated player while tracking 2 poses simultaneously — if the player steps away for water and a bystander walks in, the bystander is strictly blocked (rendered as a dashed gray `"已忽略"` ghost) and control seamlessly returns the moment the locked player steps back in! Includes a 1-click **Switch Player (`换人重锁`)** button.
+  - **Silent Always-On Deep CNN Player Lock (`v2.5`)**: Powered by self-hosted **MediaPipe `ImageEmbedder` (`mobilenet_v3_small.tflite`, 4.1 MB)** running inside the Pose Worker — freezes up to 4 reference keyframes (1024-D Face+Head embedding, 1024-D Upper-Body embedding, and 3×3 CIE-Lab color grid) on calibration with zero on-screen button clutter. Even if a bystander wearing similar dark clothes steps in while you grab water, they are strictly blocked (rendered as a subtle dashed gray ghost) and control seamlessly snaps back to you the moment you return!
 
 - **1P Solo & 2P Split-Screen Simultaneous Versus + Endless Mode (`∞`)**
   - **Single webcam tracks both players simultaneously** (`numPoses: 2`, left half P1 vs right half P2).
@@ -84,7 +84,7 @@ npm run build
 **长城穿墙秀（Great Wall Pose Rush）** 是一款基于浏览器的 **3D 摄像头体感穿墙健身游戏**，以**中国万里长城**为核心主题，支持 **单人闯关（1P）** 与 **单摄像头双人分屏同时竞赛（2P）**，打开 Windows 或 macOS 浏览器即可零安装开玩。
 
 - **在线体验（HTTPS）**：https://dongxu.is-a.dev/pose-rush/
-- **版本**：`v2.4`（防抢号「锁定本人」衣着+体型特征识别 + 路人虚线隔离 + 一键「换人重锁」）
+- **版本**：`v2.5`（静默默认开启的 MobileNetV3 深度神经网络「刷脸 + 躯干 + Lab色彩」防抢号锁人，界面零冗余按钮）
 
 ### 核心特色
 
@@ -101,7 +101,7 @@ npm run build
   - 本地自托管 **MediaPipe `Full` 高精度模型（9.4 MB，默认）** 与 **`Lite` 轻量模型（5.8 MB，老 Mac 省电）**，支持一键切换；在独立 Web Worker 中按显卡性能动态解锁至 **30 FPS 实时采样**，配合 Cache API 磁盘缓存与大厅预热秒开。
   - **33 点全身混合追踪**：融合头颈脊柱、双臂、**手掌三角兜底（17–22 点）**、**真实骨盆深蹲判定（23–24 点）** 与 **大腿/小腿/双脚（25–32 点）** —— 拍到腿时真腿实时联动 3D 角色，桌面近距半身入画时无缝兼容，不强迫退很远。
   - **灵敏度倍增**：引入 VR/动捕行业标配 **One-Euro Filter（一欧元自适应滤波）** 实现静止不抖、快动作零拖影，并融合 **3D 真实米制 `worldLandmarks`** 抵抗镜头透视缩短，右下角实时渲染完整 33 点柔光骨架。
-  - **防抢号「锁定本人」（`v2.4`）**：零额外模型（`<0.5 ms`）提取上衣色彩直方图 + 头部肤发区 + 下装色彩 + 体型比例指纹，并在单人模式下同时检测 2 人 —— 就算你中途离场喝水、旁人走入镜头挥手也会被严格拦截（小窗灰虚线标注「已忽略」），绝不抢号；你喝完水走回镜头瞬间无缝接回控制权，并支持右上角一键 **「换人重锁」**。
+  - **静默默认「深度 CNN 刷脸+躯干」防抢号锁人（`v2.5`）**：在独立 Worker 内本地自托管 **MediaPipe `ImageEmbedder`（MobileNetV3，4.1 MB）**，校准完成瞬间自动冻结 4 帧 1024 维人脸+上半身深度特征向量与 3×3 CIE-Lab 色彩网格，**默认自动生效、不在屏幕堆砌按钮**。哪怕旁人穿同色深色外套闯入镜头也会被严格拦截（小窗仅显示淡灰虚线），你喝完水走回镜头即刻无缝接回控制权。
 
 - **单人 / 双人分屏同台竞技 + 不限时无尽模式（`∞`）**
   - **单摄像头自动双人分区追踪**（`numPoses: 2`，左半屏 P1 vs 右半屏 P2）。
